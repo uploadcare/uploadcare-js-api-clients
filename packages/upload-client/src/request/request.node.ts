@@ -11,7 +11,6 @@ import {
   onCancel
 } from '@uploadcare/api-client-utils'
 import { ProgressCallback } from '../api/types'
-import { SupportedFileInput } from '../types'
 import { RequestOptions, RequestResponse } from './types'
 
 // ProgressEmitter is a simple PassThrough-style transform stream which keeps
@@ -53,7 +52,7 @@ const getLength = (formData: NodeFormData): Promise<number> =>
   })
 
 function isFormData(
-  formData?: NodeFormData | FormData | SupportedFileInput
+  formData?: RequestOptions['data']
 ): formData is NodeFormData {
   if (formData && formData.toString() === '[object FormData]') {
     return true
@@ -63,7 +62,7 @@ function isFormData(
 }
 
 function isReadable(
-  data?: Readable | NodeFormData | FormData | SupportedFileInput,
+  data?: Readable | RequestOptions['data'],
   isFormData?: boolean
 ): data is Readable {
   if (data && (data instanceof Readable || isFormData)) {
