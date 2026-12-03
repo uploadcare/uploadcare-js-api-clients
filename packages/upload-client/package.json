@@ -49,6 +49,7 @@
     "clean": "rimraf dist",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.test.json",
+    "test:smoke-types": "tsx ../../scripts/smoke-types.ts . . ./browser",
     "test:coverage": "vitest run --coverage",
     "test:production": "TEST_ENV=production vitest run --project node",
     "prebuild": "npm run clean",

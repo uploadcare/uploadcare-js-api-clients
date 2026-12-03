@@ -82,7 +82,15 @@ export interface Settings extends Partial<DefaultSettings> {
 }
 
 export type BrowserFile = Blob | File
-export type NodeFile = Buffer
+/**
+ * `Buffer` when Node.js types are present, `never` otherwise. Naming `Buffer`
+ * directly would make browser projects without `@types/node` fail to compile.
+ */
+export type NodeFile = typeof globalThis extends {
+  Buffer: { isBuffer(obj: unknown): obj is infer B }
+}
+  ? B
+  : never
 export type ReactNativeAsset = {
   type: string
   uri: string
