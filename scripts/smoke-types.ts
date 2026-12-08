@@ -79,8 +79,13 @@ try {
   })
   console.log(`smoke-types: OK (${name})`)
 } catch (error) {
-  // tsc already printed its diagnostics; anything else is worth showing.
-  if (!(error instanceof Error && 'status' in error)) console.error(error)
+  // A child that exited non-zero already printed its output; a spawn failure
+  // (ENOENT for a missing pnpm, with status null) and anything else did not.
+  const exited =
+    error instanceof Error &&
+    'status' in error &&
+    typeof error.status === 'number'
+  if (!exited) console.error(error)
   process.exitCode = 1
 } finally {
   rmSync(tmp, { recursive: true, force: true })
