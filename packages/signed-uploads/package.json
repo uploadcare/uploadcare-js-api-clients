@@ -105,7 +105,7 @@
     "oxlint-tsgolint": "^0.23.0",
     "publint": "^0.3.12",
     "size-limit": "^12.1.0",
-    "terser": "^5.51.2",
+    "terser": "^5.51.4",
     "vite": "^8.3.5",
     "vite-plugin-dts": "^5.1.2",
     "vitest": "^5.0.5"
