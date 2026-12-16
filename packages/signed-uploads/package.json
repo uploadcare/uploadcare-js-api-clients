@@ -106,7 +106,7 @@
     "publint": "^0.3.12",
     "size-limit": "^12.1.0",
     "terser": "^5.51.2",
-    "vite": "^8.3.5",
+    "vite": "^8.4.4",
     "vite-plugin-dts": "^5.1.2",
     "vitest": "^5.0.5"
   },
