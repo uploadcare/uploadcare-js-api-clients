@@ -1,4 +1,5 @@
-import { retrier } from '@uploadcare/api-client-utils'
+import { delay, retrier } from '@uploadcare/api-client-utils'
+import { checkCancellation } from './requestCancellation'
 import { RestClientError } from './RestClientError'
 
 const THROTTLED_STATUS = 429
@@ -22,27 +23,40 @@ export function retryIfFailed(
   options: {
     retryThrottledRequestMaxTimes: number
     retryNetworkErrorMaxTimes: number
+    signal?: AbortSignal
   }
 ): Promise<Response> {
-  return retrier(({ attempt, retry }) =>
-    fn()
+  const { signal } = options
+  return retrier(({ attempt, retry }) => {
+    checkCancellation(signal)
+    const retryAfter = async (ms: number) => {
+      if (!signal) return retry(ms)
+
+      // The retrier's own delay cannot be cancelled. Wait here instead.
+      await delay(ms, signal)
+      checkCancellation(signal)
+      return retry(0)
+    }
+
+    return fn()
       .then(async (response) => {
         if (response.status !== THROTTLED_STATUS) {
           return response
         }
         if (attempt < options.retryThrottledRequestMaxTimes) {
-          return retry(getTimeoutFromThrottledRequest(response))
+          return retryAfter(getTimeoutFromThrottledRequest(response))
         }
         const json = await response.json()
         const { detail } = json
         throw new RestClientError(detail, { response })
       })
       .catch((error) => {
+        checkCancellation(signal)
         if (attempt < options.retryNetworkErrorMaxTimes) {
-          return retry((attempt + 1) * DEFAULT_NETWORK_ERROR_TIMEOUT)
+          return retryAfter((attempt + 1) * DEFAULT_NETWORK_ERROR_TIMEOUT)
         }
 
         throw error
       })
-  )
+  })
 }

@@ -296,6 +296,35 @@ reference, and the [API Reference][api-reference] for every option and its type.
 
 List of all available Settings is available at the [rest-client API Reference](https://uploadcare.github.io/uploadcare-js-api-clients/rest-client/modules#UserSettings).
 
+#### Request deadlines and cancellation
+
+A serverless handler can give a file lookup 15 seconds and return `null` on cancellation. Pass the incoming request’s `signal` if the lookup should also stop when the caller disconnects.
+
+```typescript
+import {
+  type ApiRequestSettings,
+  CancelError,
+  fileInfo
+} from '@uploadcare/rest-client'
+
+export async function lookupFile(
+  uuid: string,
+  authSchema: ApiRequestSettings['authSchema'],
+  signal?: AbortSignal
+) {
+  try {
+    return await fileInfo({ uuid }, { authSchema, timeout: 15000, signal })
+  } catch (error) {
+    if (error instanceof CancelError) return null
+    throw error
+  }
+}
+```
+
+Both settings are optional. `timeout` is a single budget in milliseconds for all HTTP attempts, retry waits and reading the response body. It starts after request headers are prepared. Omit it for no deadline. A timeout rejects with `CancelError('Timed out')`. Set `timeout` to `0` to cancel before sending.
+
+Each REST request gets its own deadline. `pollOptions.timeout` still controls the polling loop separately. Cancelling a request does not undo work the server already accepted.
+
 ### Pagination
 
 Three API methods paginate: `listOfFiles`, `listOfGroups` and `searchFiles`. You can use one of those methods below to paginate over. Note that search caps `offset + limit` at 1000, so a walk over search results ends there however large `total` is.
