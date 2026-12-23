@@ -1,5 +1,6 @@
 import { camelizeKeys } from '@uploadcare/api-client-utils'
 import { ApiRequest } from '../makeApiRequest'
+import { checkCancellation } from '../tools/requestCancellation'
 import { getAcceptHeader } from '../tools/getAcceptHeader'
 import { RestClientError } from '../tools/RestClientError'
 import { RestClientValidationError } from '../tools/RestClientValidationError'
@@ -22,6 +23,19 @@ const isJsonContentType = (type: string | null) =>
   type && ['application/json', getAcceptHeader()].includes(type)
 
 export async function handleApiRequest<ResponseType>(
+  options: HandleResponseOptions
+): Promise<ResponseType> {
+  try {
+    return await readResponse<ResponseType>(options)
+  } catch (error) {
+    checkCancellation(options.apiRequest.request.signal)
+    throw error
+  } finally {
+    options.apiRequest.dispose?.()
+  }
+}
+
+async function readResponse<ResponseType>(
   options: HandleResponseOptions
 ): Promise<ResponseType> {
   const { apiRequest, okCodes, camelize = true } = options

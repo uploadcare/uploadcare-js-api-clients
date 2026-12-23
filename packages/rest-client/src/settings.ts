@@ -6,6 +6,13 @@ export type UserSettings = {
   apiBaseURL?: string
   retryThrottledRequestMaxTimes?: number
   retryNetworkErrorMaxTimes?: number
+  /** Cancel an in-flight HTTP request or retry wait. */
+  signal?: AbortSignal
+  /**
+   * Milliseconds for the whole request, including retries and reading the
+   * response.
+   */
+  timeout?: number
   integration?: string
   userAgent?: CustomUserAgent
 }

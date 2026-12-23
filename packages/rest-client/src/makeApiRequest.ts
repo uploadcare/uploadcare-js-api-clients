@@ -2,6 +2,10 @@ import { fetch, Headers, Request } from './lib/fetch/fetch.node'
 import { applyDefaultSettings, UserSettings } from './settings'
 import { getUserAgent } from './tools/getUserAgent'
 import { RestClientError } from './tools/RestClientError'
+import {
+  checkCancellation,
+  requestCancellation
+} from './tools/requestCancellation'
 import { retryIfFailed } from './tools/retryIfFailed'
 
 export type ApiRequestQuery = Record<
@@ -23,6 +27,7 @@ export type ApiRequestSettings = UserSettings
 export type ApiRequest = {
   request: Request
   response: Response
+  dispose?: () => void
 }
 
 function normalizeQuery(
@@ -66,6 +71,7 @@ export async function makeApiRequest(
     throw new RestClientError('authSchema is required')
   }
 
+  checkCancellation(settings.signal)
   const url = getRequestURL(path, query, settings.apiBaseURL)
   const requestBody = body && JSON.stringify(body)
   const unsignedRequest = new Request(url, {
@@ -82,19 +88,28 @@ export async function makeApiRequest(
   })
 
   const requestHeaders = await settings.authSchema.getHeaders(unsignedRequest)
-  const signedRequest = new Request(url, {
-    method: method,
-    body: requestBody,
-    headers: requestHeaders
-  })
+  const { signal, dispose } = requestCancellation(
+    settings.signal,
+    settings.timeout
+  )
+  try {
+    const signedRequest = new Request(url, {
+      method: method,
+      body: requestBody,
+      headers: requestHeaders,
+      signal
+    })
 
-  const response = await retryIfFailed(() => fetch(signedRequest), {
-    retryThrottledRequestMaxTimes: settings.retryThrottledRequestMaxTimes,
-    retryNetworkErrorMaxTimes: settings.retryNetworkErrorMaxTimes
-  })
+    const response = await retryIfFailed(() => fetch(signedRequest), {
+      retryThrottledRequestMaxTimes: settings.retryThrottledRequestMaxTimes,
+      retryNetworkErrorMaxTimes: settings.retryNetworkErrorMaxTimes,
+      signal
+    })
 
-  return {
-    request: signedRequest,
-    response
+    // Fetch resolves on headers. Keep the deadline through handleApiRequest.
+    return { request: signedRequest, response, dispose }
+  } catch (error) {
+    dispose?.()
+    throw error
   }
 }
