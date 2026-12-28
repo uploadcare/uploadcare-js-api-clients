@@ -105,7 +105,7 @@ const request = (params: RequestOptions): Promise<RequestResponse> => {
               ? http.request(options)
               : https.request(options)
 
-          onCancel(signal, () => {
+          const stopWaiting = onCancel(signal, () => {
             aborted = true
             req.abort()
 
@@ -121,17 +121,19 @@ const request = (params: RequestOptions): Promise<RequestResponse> => {
               resChunks.push(data)
             })
 
-            res.on('end', () =>
+            res.on('end', () => {
+              stopWaiting()
               resolve({
                 data: Buffer.concat(resChunks).toString('utf8'),
                 status: res.statusCode,
                 headers: res.headers,
                 request: params
               })
-            )
+            })
           })
 
           req.on('error', (err: NodeJS.ErrnoException) => {
+            stopWaiting()
             if (aborted) return
 
             // A keep-alive socket the server closed while it sat in the
