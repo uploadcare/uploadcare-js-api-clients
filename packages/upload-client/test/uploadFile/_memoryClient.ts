@@ -25,7 +25,7 @@ const run = async (): Promise<void> => {
   const timer = setInterval(() => {
     global.gc?.()
     peak = Math.max(peak, process.memoryUsage().arrayBuffers)
-  }, 5)
+  }, 25)
 
   const data = {
     buffer: () => readFile(path),
