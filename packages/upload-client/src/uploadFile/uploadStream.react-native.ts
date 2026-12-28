@@ -1,1 +1,5 @@
-export { isStream, uploadStream } from './uploadStream.browser'
+export {
+  isStream,
+  uploadStream,
+  type StreamOptions
+} from './uploadStream.browser'

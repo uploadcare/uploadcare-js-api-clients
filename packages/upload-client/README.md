@@ -82,6 +82,15 @@ Uploadcare needs the exact size of a large file before the upload starts. For
 [`multipartMinFileSize`](#multipartminfilesize-number) or more is written to the
 system's temporary folder first, and deleted from there after the upload.
 
+To make it explicit that you upload a stream, call `uploadStream` instead. It takes
+the same options:
+
+```javascript
+import { uploadStream } from '@uploadcare/upload-client'
+
+uploadStream(stream, { publicKey: 'YOUR_PUBLIC_KEY', fileName: 'video.mp4' })
+```
+
 If the upload fails or is canceled, the stream is destroyed. For an incoming
 HTTP request that closes the connection.
 
@@ -201,6 +210,7 @@ import {
   uploadDirect,
   uploadFromUploaded,
   uploadMultipart,
+  uploadStream,
   uploadFileGroup
 } from '@uploadcare/upload-client'
 ```
@@ -324,7 +334,8 @@ Defaults to `original`.
 
 #### `fileSize: number`
 
-This option is only applicable to `uploadFile` with a stream, in Node.js.
+This option is only applicable to `uploadStream` and to `uploadFile` with a
+stream, in Node.js.
 Sets the exact size of the stream in bytes. The upload fails if the stream turns
 out to be shorter or longer.
 

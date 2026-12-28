@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { getEventListeners } from 'node:events'
+import { getEventListeners, once } from 'node:events'
 import { createReadStream } from 'node:fs'
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -15,9 +15,9 @@ import {
   onTestFinished,
   vi
 } from 'vitest'
-import defaultSettings from '../../src/defaultSettings'
+import { defaultSettings } from '../../src/defaultSettings'
 import UploadClient from '../../src/UploadClient'
-import { uploadFile } from '../../src/uploadFile/uploadFile'
+import { uploadFile, uploadStream } from '../../src'
 import * as factory from '../_fixtureFactory'
 import { assertComputableProgress, getSettingsForTesting } from '../_helpers'
 
@@ -232,6 +232,26 @@ describe.skipIf(process.env.TEST_ENV === 'production')('uploadStream', () => {
       expect(seen).toEqual([])
     })
 
+    it('should not take the size from the disk for an encoded stream', async () => {
+      const path = await file(large)
+      const { uuid } = await uploadFile(
+        createReadStream(path, { encoding: 'hex' }),
+        settings
+      )
+
+      expectUploaded(uuid, Buffer.from(large.toString('hex')))
+    })
+
+    it('should not take the size from the disk after a part was read', async () => {
+      const stream = createReadStream(await file(large))
+      await once(stream, 'readable')
+      const start = stream.read(10)
+      const { uuid } = await uploadFile(stream, settings)
+
+      expect(start).toEqual(large.subarray(0, 10))
+      expectUploaded(uuid, large.subarray(10))
+    })
+
     it('should reject when there is no such file', async () => {
       await expect(
         uploadFile(createReadStream(join(temp, 'missing')), settings)
@@ -254,6 +274,12 @@ describe.skipIf(process.env.TEST_ENV === 'production')('uploadStream', () => {
     const { uuid } = await uploadFile(Readable.from(['żółw, ', '🐢']), settings)
 
     expectUploaded(uuid, Buffer.from('żółw, 🐢'))
+  })
+
+  it('should be exported on its own', async () => {
+    const { uuid } = await uploadStream(nodeStream(large), settings)
+
+    expectUploaded(uuid, large)
   })
 
   it('should work through `UploadClient`', async () => {
@@ -314,6 +340,21 @@ describe.skipIf(process.env.TEST_ENV === 'production')('uploadStream', () => {
 
     await expect(upload).rejects.toMatchObject({ isCancel: true })
     expect(stream.destroyed).toBe(true)
+  })
+
+  it('should cancel a stalled web stream', async () => {
+    const ctrl = new AbortController()
+    const cancel = vi.fn()
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => controller.enqueue(small),
+      cancel
+    })
+    const upload = uploadFile(stream, { ...settings, signal: ctrl.signal })
+    setTimeout(() => ctrl.abort(), 200)
+
+    await expect(upload).rejects.toMatchObject({ isCancel: true })
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce())
+    expect(getEventListeners(ctrl.signal, 'abort')).toHaveLength(0)
   })
 
   it('should be cancelable in advance', async () => {

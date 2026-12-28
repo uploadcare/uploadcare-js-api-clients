@@ -8,9 +8,19 @@ import defaultSettings from '../defaultSettings'
 import { isMultipart } from '../tools/isMultipart'
 import { UploadcareFile } from '../tools/UploadcareFile'
 import { NodeStream } from '../types'
-import { uploadDirect } from './uploadDirect'
-import type { FileFromOptions } from './uploadFile'
+import { DirectOptions, uploadDirect } from './uploadDirect'
 import { uploadParts } from './uploadMultipart'
+
+export type StreamOptions = DirectOptions & {
+  /**
+   * Exact size in bytes. Without it a large stream goes through a temporary
+   * file, unless it comes from `fs.createReadStream()`.
+   */
+  fileSize?: number
+  multipartMinFileSize?: number
+  multipartChunkSize?: number
+  maxConcurrentRequests?: number
+}
 
 export const isStream = (data: unknown): data is NodeStream =>
   !!data && typeof data === 'object' && Symbol.asyncIterator in data
@@ -43,6 +53,16 @@ async function* cut(
   }
 }
 
+async function* readAll(
+  reader: ReadableStreamDefaultReader<Uint8Array>
+): AsyncGenerator<Uint8Array, undefined> {
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return
+    yield value
+  }
+}
+
 /**
  * Reads a stream piece by piece. Calls can overlap: a generator answers them in
  * order. A canceled read rejects at once, even when the stream is stalled.
@@ -52,7 +72,12 @@ const createReader = (
   size: number,
   signal?: AbortSignal
 ) => {
-  const pieces = cut(stream, size)
+  // Only the reader of a web stream can cancel it while a read is in progress.
+  const webReader =
+    'getReader' in stream
+      ? (stream as unknown as ReadableStream<Uint8Array>).getReader()
+      : undefined
+  const pieces = cut(webReader ? readAll(webReader) : stream, size)
 
   return {
     read: () =>
@@ -60,7 +85,7 @@ const createReader = (
         const cancel = () => reject(new CancelError())
         // Removed after each read. A listener left behind, or a race against one
         // promise for the whole upload, would keep every piece in memory.
-        signal?.addEventListener('abort', cancel)
+        signal?.addEventListener('abort', cancel, { once: true })
         pieces
           .next()
           .then(({ value }) => resolve(value), reject)
@@ -72,6 +97,7 @@ const createReader = (
       if ('destroy' in stream && typeof stream.destroy === 'function') {
         stream.destroy()
       }
+      webReader?.cancel().catch(() => undefined)
       pieces.return(undefined).catch(() => undefined)
     }
   }
@@ -81,8 +107,17 @@ const createReader = (
 const getReadStreamSize = async (
   stream: NodeStream
 ): Promise<number | undefined> => {
-  // A stream made from a file descriptor starts wherever that descriptor is.
-  if (!(stream instanceof ReadStream) || !stream.path) return undefined
+  if (
+    !(stream instanceof ReadStream) ||
+    // Made from a file descriptor, which can be in the middle of the file.
+    !stream.path ||
+    // Somebody took the beginning already.
+    stream.bytesRead > 0 ||
+    // Text has another length than the bytes on the disk.
+    stream.readableEncoding
+  ) {
+    return undefined
+  }
 
   // Set by Node.js, missing in its types.
   const { start = 0, end = Infinity } = stream as {
@@ -100,9 +135,10 @@ const getReadStreamSize = async (
 const createSizeError = (size: number) =>
   new Error(`The stream doesn't match its size of ${size} bytes`)
 
+/** Uploads a stream, directly or in parts, depending on its size. Node.js only. */
 export const uploadStream = async (
   stream: NodeStream,
-  options: FileFromOptions
+  options: StreamOptions
 ): Promise<UploadcareFile> => {
   const {
     fileSize,
