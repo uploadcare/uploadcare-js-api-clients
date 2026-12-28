@@ -61,6 +61,30 @@ upload files from binary data:
 client.uploadFile(fileData).then((file) => console.log(file.uuid))
 ```
 
+In Node.js you can also upload a stream, so that a large file is never held in
+memory as a whole:
+
+```javascript
+import { createReadStream } from 'node:fs'
+
+client
+  .uploadFile(createReadStream('video.mp4'), { fileName: 'video.mp4' })
+  .then((file) => console.log(file.uuid))
+```
+
+Node.js streams, web streams and any other async iterable of `Uint8Array` or
+`string` will do. A stream has no name and no type, so pass `fileName` and
+`contentType`.
+
+Uploadcare needs the exact size of a large file before the upload starts. For
+`fs.createReadStream()` the client finds it itself. For other streams pass
+[`fileSize`](#filesize-number) if you know it. Otherwise a stream of
+[`multipartMinFileSize`](#multipartminfilesize-number) or more is written to the
+system's temporary folder first, and deleted from there after the upload.
+
+If the upload fails or is canceled, the stream is destroyed. For an incoming
+HTTP request that closes the connection.
+
 Another option is uploading files from URL, via the `uploadFile` method:
 
 ```javascript
@@ -157,7 +181,7 @@ interface UploadClient {
   ): Promise<FileInfo>
 
   uploadFile(
-    data: Blob | File | Buffer | ReactNativeAsset | Url | Uuid,
+    data: Blob | File | Buffer | ReactNativeAsset | NodeStream | Url | Uuid,
     options: FileFromOptions
   ): Promise<UploadcareFile>
 
@@ -297,6 +321,12 @@ You can specify an original filename.
 It could useful when file input does not contain filename.
 
 Defaults to `original`.
+
+#### `fileSize: number`
+
+This option is only applicable to `uploadFile` with a stream, in Node.js.
+Sets the exact size of the stream in bytes. The upload fails if the stream turns
+out to be shorter or longer.
 
 #### `store: boolean`
 

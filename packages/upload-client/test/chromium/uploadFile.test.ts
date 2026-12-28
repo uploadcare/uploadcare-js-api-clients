@@ -43,6 +43,12 @@ it('uploads a Blob past the multipart threshold in 5 MB part PUTs', async () => 
   expect(parts).toHaveLength(3)
 })
 
+it('refuses a stream, which only the Node.js build can upload', async () => {
+  const upload = uploadFile(new Response('a').body as never, settings)
+
+  await expect(upload).rejects.toThrowError(/is not supported$/)
+})
+
 // The emulator stores the file anyway: its XHR interceptor has the whole body
 // before it reports upload progress (see api-emulator's README), so only the
 // client side of an abort is asserted.

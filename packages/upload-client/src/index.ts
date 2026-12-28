@@ -125,6 +125,7 @@ export {
 } from './types'
 export {
   NodeFile as NodeFile,
+  NodeStream,
   BrowserFile as BrowserFile,
   ReactNativeAsset,
   Sliceable
