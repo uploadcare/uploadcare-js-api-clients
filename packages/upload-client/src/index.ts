@@ -58,6 +58,10 @@ export {
   uploadMultipart,
   type MultipartOptions
 } from './uploadFile/uploadMultipart'
+export {
+  uploadStream,
+  type StreamOptions
+} from './uploadFile/uploadStream.node'
 export { uploadFileGroup, type GroupFromOptions } from './uploadFileGroup'
 
 /* Helpers */
@@ -125,6 +129,7 @@ export {
 } from './types'
 export {
   NodeFile as NodeFile,
+  NodeStream,
   BrowserFile as BrowserFile,
   ReactNativeAsset,
   Sliceable

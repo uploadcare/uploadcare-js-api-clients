@@ -45,6 +45,16 @@ describe('onCancel', () => {
     expect(spy2).toHaveBeenCalledTimes(1)
   })
 
+  it('should not run callback after it was told to stop', () => {
+    const ctrl = new AbortController()
+    const spy = vi.fn()
+
+    onCancel(ctrl.signal, spy)()
+    ctrl.abort()
+
+    expect(spy).not.toHaveBeenCalled()
+  })
+
   it('should run callback on already aborted signal', async () => {
     const spy = vi.fn()
     const ctrl = new AbortController()

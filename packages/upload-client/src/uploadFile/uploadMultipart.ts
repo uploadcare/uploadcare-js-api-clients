@@ -25,7 +25,7 @@ import {
 import { getContentType } from '../tools/getContentType'
 import { getFileName } from '../tools/getFileName'
 import { getFileSize } from '../tools/getFileSize'
-import { AuthToken, SupportedFileInput } from '../types'
+import { AuthToken, Sliceable, SupportedFileInput } from '../types'
 
 export type MultipartOptions = {
   publicKey: string
@@ -75,13 +75,14 @@ const uploadPart = (
     retryNetworkErrorMaxTimes
   })
 
-export const uploadMultipart = async (
-  file: SupportedFileInput,
+/** Uploads `size` bytes, asking `getChunk` for the parts in order. */
+export const uploadParts = async (
+  getChunk: (index: number) => Sliceable | Promise<Sliceable>,
+  size: number,
   {
     publicKey,
 
     fileName,
-    fileSize,
     baseURL,
     secureSignature,
     secureExpire,
@@ -108,8 +109,6 @@ export const uploadMultipart = async (
     tags
   }: MultipartOptions
 ): Promise<UploadcareFile> => {
-  const size = fileSize ?? (await getFileSize(file))
-
   let progressValues: number[]
   const createProgressHandler = (
     totalChunks: number,
@@ -135,12 +134,10 @@ export const uploadMultipart = async (
     }
   }
 
-  contentType ||= getContentType(file)
-
   return multipartStart(size, {
     publicKey,
     contentType,
-    fileName: fileName || getFileName(file),
+    fileName,
     baseURL,
     secureSignature,
     secureExpire,
@@ -157,14 +154,13 @@ export const uploadMultipart = async (
     multipartChunkSize
   })
     .then(async ({ uuid, parts }) => {
-      const getChunk = await prepareChunks(file, size, multipartChunkSize)
       return Promise.all([
         uuid,
         runWithConcurrency(
           maxConcurrentRequests,
           parts.map(
-            (url, index) => (): Promise<MultipartUploadResponse> =>
-              uploadPart(getChunk(index), url, {
+            (url, index) => async (): Promise<MultipartUploadResponse> =>
+              uploadPart(await getChunk(index), url, {
                 publicKey,
                 contentType,
                 onProgress: createProgressHandler(parts.length, index),
@@ -209,4 +205,23 @@ export const uploadMultipart = async (
     .then((fileInfo) =>
       toUploadcareFile(fileInfo, { publicKey, baseCDN, prefixedBaseCDN })
     )
+}
+
+export const uploadMultipart = async (
+  file: SupportedFileInput,
+  options: MultipartOptions
+): Promise<UploadcareFile> => {
+  const { fileSize, multipartChunkSize = defaultSettings.multipartChunkSize } =
+    options
+  const size = fileSize ?? (await getFileSize(file))
+
+  return uploadParts(
+    await prepareChunks(file, size, multipartChunkSize),
+    size,
+    {
+      ...options,
+      contentType: options.contentType || getContentType(file),
+      fileName: options.fileName || getFileName(file)
+    }
+  )
 }

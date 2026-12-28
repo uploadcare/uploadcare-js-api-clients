@@ -25,7 +25,7 @@ import { UploadcareGroup } from './tools/UploadcareGroup'
 import { FileFromOptions, uploadFile } from './uploadFile'
 
 import { FileInfo, GroupId, GroupInfo, Token, Url, Uuid } from './api/types'
-import { Settings, Sliceable, SupportedFileInput } from './types'
+import { NodeStream, Settings, Sliceable, SupportedFileInput } from './types'
 import { GroupFromOptions, uploadFileGroup } from './uploadFileGroup'
 import { IsReadyPoolOptions, isReadyPoll } from './tools/isReadyPoll'
 
@@ -140,7 +140,7 @@ export default class UploadClient {
   }
 
   uploadFile(
-    data: SupportedFileInput | Url | Uuid,
+    data: SupportedFileInput | NodeStream | Url | Uuid,
     options: Partial<FileFromOptions> = {}
   ): Promise<UploadcareFile> {
     const settings = this.getSettings()

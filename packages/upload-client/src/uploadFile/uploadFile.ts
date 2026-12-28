@@ -15,14 +15,20 @@ import { getFileSize } from '../tools/getFileSize'
 import { isFileData } from '../tools/isFileData'
 import { isMultipart } from '../tools/isMultipart'
 import { UploadcareFile } from '../tools/UploadcareFile'
-import { AuthToken, SupportedFileInput } from '../types'
+import { AuthToken, NodeStream, SupportedFileInput } from '../types'
 import { isUrl, isUuid } from './types'
 import { uploadMultipart } from './uploadMultipart'
+import { isStream, uploadStream } from './uploadStream.node'
 
 export type FileFromOptions = {
   publicKey: string
 
   fileName?: string
+  /**
+   * Exact size in bytes of a stream. Without it a large stream goes through a
+   * temporary file, unless it comes from `fs.createReadStream()`.
+   */
+  fileSize?: number
   baseURL?: string
   secureSignature?: string
   secureExpire?: string
@@ -58,8 +64,10 @@ export type FileFromOptions = {
 /** Uploads file from provided data. */
 
 export async function uploadFile(
-  data: SupportedFileInput | Url | Uuid,
-  {
+  data: SupportedFileInput | NodeStream | Url | Uuid,
+  options: FileFromOptions
+): Promise<UploadcareFile> {
+  const {
     publicKey,
 
     fileName,
@@ -96,8 +104,8 @@ export async function uploadFile(
 
     metadata,
     tags
-  }: FileFromOptions
-): Promise<UploadcareFile> {
+  } = options
+
   if (isFileData(data)) {
     const fileSize = await getFileSize(data)
 
@@ -159,6 +167,10 @@ export async function uploadFile(
       metadata,
       tags
     })
+  }
+
+  if (isStream(data)) {
+    return uploadStream(data, options)
   }
 
   if (isUrl(data)) {

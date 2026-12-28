@@ -3,6 +3,7 @@ import { setupEmulator } from '@uploadcare/api-emulator/browser'
 import type { EmulatorSession } from '@uploadcare/api-emulator'
 import { CancelError } from '@uploadcare/api-client-utils'
 import { uploadFile } from '../../src/uploadFile'
+import { uploadStream } from '../../src/uploadFile/uploadStream.node'
 
 const emulator = setupEmulator()
 let session: EmulatorSession
@@ -41,6 +42,16 @@ it('uploads a Blob past the multipart threshold in 5 MB part PUTs', async () => 
   expect(session.files.get(file.uuid)?.size).toBe(11 * MB)
   const parts = session.requests.filter((r) => r.method === 'PUT')
   expect(parts).toHaveLength(3)
+})
+
+it('refuses a stream, which only the Node.js build can upload', async () => {
+  const { body } = new Response('a')
+
+  for (const upload of [uploadFile, uploadStream]) {
+    await expect(upload(body as never, settings)).rejects.toThrowError(
+      /is not supported$/
+    )
+  }
 })
 
 // The emulator stores the file anyway: its XHR interceptor has the whole body

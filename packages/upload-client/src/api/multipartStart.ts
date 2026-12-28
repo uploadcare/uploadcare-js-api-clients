@@ -61,7 +61,7 @@ export default function multipartStart(
     contentType,
     fileName,
     multipartChunkSize = defaultSettings.multipartChunkSize,
-    baseURL = '',
+    baseURL = defaultSettings.baseURL,
     secureSignature,
     secureExpire,
     authToken,

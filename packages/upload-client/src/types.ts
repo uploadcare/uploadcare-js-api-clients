@@ -91,6 +91,14 @@ export type NodeFile = typeof globalThis extends {
 }
   ? B
   : never
+/**
+ * Anything Node.js reads with `for await`: its own streams, web streams such as
+ * the body of a `fetch` response. `never` without Node.js types, like
+ * `NodeFile`.
+ */
+export type NodeStream = [NodeFile] extends [never]
+  ? never
+  : AsyncIterable<Uint8Array | string>
 export type ReactNativeAsset = {
   type: string
   uri: string
