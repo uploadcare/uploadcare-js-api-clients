@@ -2,6 +2,7 @@ import { cdnRoutes } from './apis/cdn/index.js'
 import { REST_HOST, restNotImplemented, restRoutes } from './apis/rest/index.js'
 import { telemetryRoutes } from './apis/telemetry/index.js'
 import { uploadRoutes } from './apis/upload/index.js'
+import { hostnameOf } from './core/host.js'
 import { createRouter } from './core/router.js'
 import { runScenarios } from './core/scenarios.js'
 import { handleOf } from './session.js'
@@ -20,7 +21,7 @@ const others = createRouter(otherRoutes)
  * a caller that lets unhandled requests out would reach the real API.
  */
 const byHost: Routes = async (request) =>
-  new URL(request.url).hostname === REST_HOST
+  hostnameOf(request.url) === REST_HOST
     ? ((await rest(request)) ?? restNotImplemented(request))
     : others(request)
 

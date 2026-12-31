@@ -38,7 +38,11 @@ it('still fails an unrouted Uploadcare path rather than reaching the real API', 
 
 it('still refuses an Uploadcare host it does not emulate, naming it', async () => {
   const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-  const urls = ['https://social.uploadcare.com/', 'https://sub.ucarecdn.com/']
+  const urls = [
+    'https://social.uploadcare.com/',
+    'https://social.uploadcare.com./',
+    'https://sub.ucarecdn.com/'
+  ]
 
   for (const url of urls) {
     await expect(fetch(url)).rejects.toThrow(TypeError)

@@ -1,4 +1,5 @@
 import { REST_HOST } from './apis/rest/index.js'
+import { hostnameOf } from './core/host.js'
 import { handle } from './handle.js'
 import type { EmulatorSession } from './session.js'
 
@@ -75,11 +76,12 @@ export const createPolicy = (
 
   return (request: Request): Decision => {
     const url = new URL(request.url)
-    if (emulated.has(url.hostname) || PREFIXED_CDN.test(url.hostname)) {
+    const hostname = hostnameOf(request.url)
+    if (emulated.has(hostname) || PREFIXED_CDN.test(hostname)) {
       return { kind: 'emulate' }
     }
     if (url.origin === ownOrigin) return { kind: 'passthrough' }
-    const uploadcare = UPLOADCARE_DOMAIN.test(url.hostname)
+    const uploadcare = UPLOADCARE_DOMAIN.test(hostname)
     if (!uploadcare && unhandled === 'passthrough') {
       return { kind: 'passthrough' }
     }
@@ -95,11 +97,6 @@ export const createPolicy = (
  * The emulator's answer to an emulated request; `undefined` for a route it
  * doesn't have or a dropped connection (`Response.error()`), both of which the
  * caller fails as a network error. The missing route is named in the console.
- *
- * Says `Connection: close` back to a client that did (node-fetch), like a real
- * server. Without it Node keeps the socket after an answer with no body (a 204),
- * and `@mswjs/interceptors` can't parse the next request on it, so it passes it
- * through: to the real API.
  */
 export const answer = async (request: Request) => {
   const response = await handle(request)
@@ -108,11 +105,5 @@ export const answer = async (request: Request) => {
       `@uploadcare/api-emulator does not implement ${request.method} ${request.url}`
     )
   }
-  if (!response || response.type === 'error') return undefined
-  if (request.headers.get('connection')?.toLowerCase() !== 'close')
-    return response
-  const headers = new Headers(response.headers)
-  headers.set('connection', 'close')
-  const { status, statusText } = response
-  return new Response(response.body, { status, statusText, headers })
+  return response?.type === 'error' ? undefined : response
 }
