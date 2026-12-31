@@ -1,4 +1,5 @@
 import { route, type Route } from '../../core/router.js'
+import { tooManyKeys } from '../../state/metadata.js'
 import {
   notFound,
   pageNotFound,
@@ -8,13 +9,7 @@ import {
 } from './respond.js'
 
 /** https://uploadcare.com/docs/file-metadata/ */
-const MAX_KEYS = 50
-
-const problemOf = (
-  key: string,
-  value: unknown,
-  metadata: Record<string, string>
-) => {
+const problemOf = (key: string, value: unknown) => {
   if (key.length > 64)
     return `Length of key \`${key}\` is exceeded. The limit is 64.`
   if (typeof value !== 'string')
@@ -22,8 +17,6 @@ const problemOf = (
   if (!value) return `Value of key \`${key}\` can not be empty.`
   if (value.length > 512)
     return `Value length of key \`${key}\` is exceeded. The limit is 512.`
-  if (!Object.hasOwn(metadata, key) && Object.keys(metadata).length >= MAX_KEYS)
-    return `Number of metadata keys is exceeded. The limit is ${MAX_KEYS}.`
   return undefined
 }
 
@@ -48,10 +41,11 @@ export const metadataRoutes: Route[] = [
     withFile(async (file, { request, params: { key = '' } }) => {
       if (!/^[\w.:-]+$/.test(key)) return pageNotFound()
       const value: unknown = await request.json().catch(() => undefined)
-      const problem = problemOf(key, value, file.metadata)
-      if (problem !== undefined) return restError(400, problem)
       // A new object: `searchLag` keeps the old one.
-      file.metadata = { ...file.metadata, [key]: String(value) }
+      const metadata = { ...file.metadata, [key]: String(value) }
+      const problem = problemOf(key, value) ?? tooManyKeys(metadata)
+      if (problem !== undefined) return restError(400, problem)
+      file.metadata = metadata
       return restJson(value)
     })
   ),

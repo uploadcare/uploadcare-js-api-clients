@@ -148,11 +148,12 @@ stable `http`/`passthrough` API and works with any `msw` 3.
 Where a request goes depends on its host, since `handle` routes everything but
 the REST API by path alone:
 
-- Uploadcare's hosts (`upload.uploadcare.com`, `api.uploadcare.com`, `ucarecdn.com`, `ucarecd.net`
-  and its `<prefix>.ucarecd.net` subdomains, `tlm.uploadcare.com`) and any
-  `cdnHosts` you pass are emulated. A path the emulator has no route for
-  fails as a network error, with a `console.warn` naming the method and URL,
-  rather than reaching the real API.
+- Uploadcare's hosts (`upload.uploadcare.com`, `api.uploadcare.com`,
+  `ucarecdn.com`, `ucarecd.net` and its `<prefix>.ucarecd.net` subdomains,
+  `tlm.uploadcare.com`) and any `cdnHosts` you pass are emulated. A path the
+  emulator has no route for never reaches the real API: on `api.uploadcare.com`
+  it answers a `501` naming the method and URL, on the others it fails as a
+  network error, with a `console.warn` naming them.
 - Any other Uploadcare host (`social.uploadcare.com`, `<sub>.ucarecdn.com`, …)
   fails as a network error with a `console.error`, whatever `unhandled` says.
 - The page's own origin (the dev server) always passes through.
@@ -340,8 +341,8 @@ metadata), `POST /from_url/` / `GET /from_url/status/`, `POST /group/` /
 `PUT`, `POST /multipart/complete/`) all exist today, and so does the CDN. A
 part `PUT` carrying an `Authorization` header fails as a network error, as the
 real presigned storage URL does. All three kinds of upload keep the
-`metadata[<key>]` and `tags` sent with them; metadata isn't held to the API's
-limits.
+`metadata[<key>]` and `tags` sent with them. More than 50 metadata keys are
+refused; the length of a key or a value isn't checked.
 
 So do the AI derivative endpoints, `POST /derivative/image/generate/`,
 `POST /derivative/image/edit/` and `GET /derivative/status/`
@@ -408,8 +409,8 @@ Webhooks, groups, conversion, add-ons, remote copy and project info aren't
 there yet. They answer `501`, with a `detail` naming the method and URL, and
 never reach the real API.
 
-A file belongs to the project whose key uploaded or copied it, and another
-project's key can't find it. The [demo files](#demo-project-files) are every
+A file or group belongs to the project whose key made it, and another project's
+key can't find it. The [demo files](#demo-project-files) are every
 project's. So is a file uploaded with a Bearer token and no known public key: a
 token doesn't name its project here.
 
@@ -421,8 +422,8 @@ any will do.
 In `handle` and everything built on it, these routes answer on
 `api.uploadcare.com` only, so an app's own `/files/` is left alone. `./listen`
 has one origin for every API: point `apiBaseURL` at it. It goes by path, except
-that a request with an `Uploadcare` or `Uploadcare.Simple` header is always for
-the REST API, so an endpoint the emulator lacks answers `501` there too.
+that a request with REST credentials, or with the REST API's `Accept` header, is
+always for the REST API: an endpoint the emulator lacks answers `501` there too.
 
 ## The CDN
 

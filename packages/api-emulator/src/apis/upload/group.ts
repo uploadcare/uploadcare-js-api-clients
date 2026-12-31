@@ -4,6 +4,7 @@ import { protect } from './auth.js'
 import {
   fileInfo,
   fileOf,
+  isVisibleTo,
   nextUuid,
   sessionOf,
   type GroupMember,
@@ -91,6 +92,12 @@ const groupEnvelope = (
   )
 })
 
+/** `id`'s group as `publicKey`'s project sees it. */
+const groupOf = (session: Session, id: string, publicKey: string | null) => {
+  const group = session.groups.get(id)
+  return group && isVisibleTo(group, publicKey) ? group : undefined
+}
+
 export const groupRoutes: Route[] = [
   route(
     'POST',
@@ -128,7 +135,7 @@ export const groupRoutes: Route[] = [
       }
       const isKnown = ({ uuid }: GroupMember) =>
         fileOf(session, uuid, publicKey) !== undefined ||
-        session.groups.has(uuid)
+        groupOf(session, uuid, publicKey) !== undefined
 
       if (!members.every(isKnown))
         // schema: groupFilesNotFoundError
@@ -140,14 +147,14 @@ export const groupRoutes: Route[] = [
         )
 
       const id = `${nextUuid(session)}~${members.length}`
-      session.groups.set(id, members)
+      session.groups.set(id, { publicKey, members })
       return Response.json(groupEnvelope(session, id, members))
     })
   ),
   route(
     'GET',
     '/group/info/',
-    protect(({ request }) => {
+    protect(({ request, publicKey }) => {
       const session = sessionOf(request)
       const params = new URL(request.url).searchParams
       const id = params.get('group_id')
@@ -160,8 +167,8 @@ export const groupRoutes: Route[] = [
           'GroupIdRequiredError'
         )
 
-      const members = session.groups.get(id)
-      if (!members)
+      const group = groupOf(session, id, publicKey)
+      if (!group)
         // schema: groupNotFoundError
         return apiError(
           request,
@@ -170,7 +177,7 @@ export const groupRoutes: Route[] = [
           'GroupNotFoundError'
         )
 
-      return Response.json(groupEnvelope(session, id, members))
+      return Response.json(groupEnvelope(session, id, group.members))
     })
   )
 ]

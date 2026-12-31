@@ -1,5 +1,6 @@
 import { isRecord, jsonRecord } from '../../core/body.js'
 import { route, type Route } from '../../core/router.js'
+import { tooManyKeys } from '../../state/metadata.js'
 import {
   fileOf,
   isVisibleTo,
@@ -176,20 +177,20 @@ const copyFile = async ({ request, session, publicKey }: RestContext) => {
     return restError(400, 'Bad "source" parameter. Use UUID or CDN URL.')
   const original = fileOf(session, uuid, publicKey)
   if (!original) return notFound()
+  const metadata = Object.fromEntries(
+    Object.entries(isRecord(body.metadata) ? body.metadata : {}).map(
+      ([key, value]) => [key, String(value)]
+    )
+  )
+  const problem = tooManyKeys(metadata)
+  if (problem !== undefined) return restError(400, problem)
   const copy = store(session, {
     name: original.name,
     mimeType: original.mimeType,
     bytes: original.bytes,
     publicKey,
     isStored: String(body.store) === 'true',
-    metadata: isRecord(body.metadata)
-      ? Object.fromEntries(
-          Object.entries(body.metadata).map(([key, value]) => [
-            key,
-            String(value)
-          ])
-        )
-      : {}
+    metadata
   })
   // The copy has only begun when the API answers; `GET /files/<uuid>/` has the
   // rest.

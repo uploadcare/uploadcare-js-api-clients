@@ -155,6 +155,16 @@ it('adds appdata only when asked, and answers what a test put there', async () =
   ).toHaveProperty('appdata', { uc_clamav_virus_scan: scan })
 })
 
+it.each(['storage/', 'metadata/key/'])(
+  'answers 404 to a DELETE of the %s of an unknown file',
+  async (suffix) => {
+    const answer = await rest('DELETE', `/files/${UNKNOWN}/${suffix}`, {
+      offSpec: 'the spec has no 404 for metadata; the real API does'
+    })
+    expect(answer).toEqual(NOT_FOUND)
+  }
+)
+
 it('stores, deletes and brings back a file', async () => {
   const uuid = await upload({ fields: { UPLOADCARE_STORE: '0' } })
   const path = `/files/${uuid}/storage/`

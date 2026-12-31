@@ -152,6 +152,25 @@ it('keeps the jobs of a project from another', async () => {
   expect(await fromUrl(OWNER)).toMatchObject({ type: 'file_info' })
 })
 
+it('keeps a group in its project, and out of the groups of another', async () => {
+  await send('/base/', { UPLOADCARE_PUB_KEY: OWNER })
+  const group = async (publicKey: string, member: string) =>
+    send('/group/', { pub_key: publicKey, 'files[0]': member })
+  const infoOf = (publicKey: string, id: unknown) =>
+    get(`/group/info/?pub_key=${publicKey}&group_id=${String(id)}`)
+
+  const { id } = await group(OWNER, newest())
+  expect(await infoOf(OWNER, id)).toMatchObject({ id, files_count: 1 })
+  expect(await infoOf(OTHER, id)).toMatchObject({
+    error: { error_code: 'GroupNotFoundError' }
+  })
+  for (const member of [newest(), String(id)])
+    expect(await group(OTHER, member)).toMatchObject({
+      error: { error_code: 'GroupFilesNotFoundError' }
+    })
+  expect(await group(OWNER, String(id))).toMatchObject({ files_count: 1 })
+})
+
 it('shares the demo files with every project', async () => {
   expect(await statusesOf(DEMO_IMAGE_UUID)).toEqual([200, 200])
 })

@@ -31,7 +31,7 @@ const NTH = /(?:^|\/)nth\/(\d+)\//
 
 const resolve = (session: Session, id: string, pathname: string) => {
   if (!id.includes('~')) return session.files.get(id)
-  const members = session.groups.get(id)
+  const members = session.groups.get(id)?.members
   const nth = Number(pathname.match(NTH)?.[1] ?? 0)
   const uuid = members?.[nth]?.uuid
   return uuid === undefined ? undefined : session.files.get(uuid)

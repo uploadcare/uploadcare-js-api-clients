@@ -43,13 +43,15 @@ const answerWith = (routes: Routes) => (request: Request) => {
  */
 export const handle = answerWith(byHost)
 
+/** Known by what every REST request has to send, whatever its path. */
+const isRest = ({ headers }: Request) =>
+  /^uploadcare\b/i.test(headers.get('authorization') ?? '') ||
+  Boolean(headers.get('accept')?.includes('application/vnd.uploadcare-'))
+
 /**
  * `handle` for `./listen`, which answers every API on one origin of its own: by
- * path, but a request with REST credentials is the REST API's, whatever its
- * path.
+ * path, but for a request that says it is the REST API's.
  */
 export const handleOnAnyHost = answerWith((request) =>
-  /^uploadcare\b/i.test(request.headers.get('authorization') ?? '')
-    ? rest(request)
-    : all(request)
+  isRest(request) ? rest(request) : all(request)
 )

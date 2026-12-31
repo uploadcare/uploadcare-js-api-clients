@@ -48,22 +48,24 @@ const authenticate = (
   request: Request,
   session: Session
 ): { publicKey: string } | { refusal: string } => {
-  const header = request.headers.get('authorization') ?? ''
-  const [, credentials] = /^uploadcare(?:\.simple)?(?: +(.*))?$/i.exec(
-    header
-  ) ?? [undefined, null]
-  if (credentials === null)
+  const [name = '', ...words] = (
+    request.headers.get('authorization') ?? ''
+  ).split(' ')
+  const scheme = name.toLowerCase()
+  if (scheme !== 'uploadcare' && scheme !== 'uploadcare.simple')
     return { refusal: 'Authentication credentials were not provided.' }
-  if (!credentials?.includes(':'))
+  const credentials = words.join(' ').trim()
+  if (!credentials.includes(':'))
     return { refusal: 'Incorrect authentication credentials.' }
   const [publicKey = '', ...secret] = credentials.split(':')
   if (!isKnownPublicKey(session, publicKey))
     return { refusal: `Public key ${publicKey} not found.` }
   if (secret.join(':') === '')
     return {
-      refusal: /^uploadcare\.simple/i.test(header)
-        ? 'Secret key not found.'
-        : 'Invalid signature. Please check your secret key.'
+      refusal:
+        scheme === 'uploadcare.simple'
+          ? 'Secret key not found.'
+          : 'Invalid signature. Please check your secret key.'
     }
   return { publicKey }
 }

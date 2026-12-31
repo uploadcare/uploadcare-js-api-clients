@@ -22,7 +22,15 @@ if (isReal && !(publicKey && secretKey))
     'REST_CONTRACT_BASE_URL is set, but REST_CLIENT_DEFAULT_PUBLIC_KEY and REST_CLIENT_DEFAULT_SECRET_KEY are not'
   )
 
-const send = isReal ? fetch : createFetch()
+const origin = new URL(baseUrl ?? 'https://api.uploadcare.com').origin
+const answer = isReal ? fetch : createFetch()
+/** Everything that went out, with the keys: the last test reads it. */
+const sent: { method: string; origin: string; redirect: string }[] = []
+const send = (request: Request) => {
+  const { method, url, redirect } = request
+  sent.push({ method, origin: new URL(url).origin, redirect })
+  return answer(request)
+}
 const AUTHORIZATION = isReal
   ? `Uploadcare.Simple ${publicKey}:${secretKey}`
   : 'Uploadcare.Simple demopublickey:secret'
@@ -40,10 +48,14 @@ const request = async (
   body?: unknown,
   headers: Record<string, string> = {}
 ) => {
+  // A path from a page link can be `//another.host/`: the keys don't go there.
+  const url = new URL(path, origin)
+  if (url.origin !== origin)
+    throw new Error(`Not sending the keys to ${url.origin}`)
   const response = await send(
-    new URL(path, baseUrl ?? 'https://api.uploadcare.com'),
-    {
+    new Request(url, {
       method,
+      redirect: 'error',
       headers: {
         accept: 'application/vnd.uploadcare-v0.7+json',
         authorization: AUTHORIZATION,
@@ -52,7 +64,7 @@ const request = async (
       },
       body:
         body === undefined ? null : body === BROKEN ? '{' : JSON.stringify(body)
-    }
+    })
   )
   const text = await response.text()
   const isJson = response.headers.get('content-type')?.includes('json')
@@ -87,12 +99,10 @@ it.each<[string, string, unknown, number, unknown]>([
   ['GET', `/files/${UNKNOWN}/`, undefined, 404, NOT_FOUND],
   ['GET', '/files/not-a-uuid/', undefined, 404, NOT_FOUND],
   ['PUT', `/files/${UNKNOWN}/storage/`, undefined, 404, NOT_FOUND],
-  ['DELETE', `/files/${UNKNOWN}/storage/`, undefined, 404, NOT_FOUND],
   ['GET', `/files/${UNKNOWN}/metadata/`, undefined, 404, NOT_FOUND],
   ['GET', `/files/${UNKNOWN}/metadata/key/`, undefined, 404, NOT_FOUND],
   ['GET', `/files/${LABELED}/metadata/no-such-key/`, undefined, 404, NOT_FOUND],
   ['PUT', `/files/${UNKNOWN}/metadata/key/`, 'value', 404, NOT_FOUND],
-  ['DELETE', `/files/${UNKNOWN}/metadata/key/`, undefined, 404, NOT_FOUND],
   [
     'PUT',
     `/files/${LABELED}/metadata/key/`,
@@ -231,7 +241,7 @@ it.each<[string, string, unknown, number, unknown]>([
     { detail: 'List of UUIDs can not be empty.' }
   ],
   [
-    'DELETE',
+    'PUT',
     '/files/storage/',
     Array.from({ length: 101 }, (_, index) => `nope-${index}`),
     400,
@@ -584,7 +594,11 @@ describe('pages', () => {
 })
 
 it('keeps the record of a deleted file, tags and metadata included', async () => {
-  if (!isReal) await request('DELETE', `/files/${FILE}/storage/`)
+  if (!isReal)
+    await answer(new URL(`/files/${FILE}/storage/`, origin), {
+      method: 'DELETE',
+      headers: { authorization: AUTHORIZATION }
+    })
   const { body } = await request('GET', '/files/?removed=true&limit=1')
   const uuid = body.results[0]?.uuid ?? ''
   const info = await request('GET', `/files/${uuid}/`)
@@ -598,4 +612,21 @@ it('keeps the record of a deleted file, tags and metadata included', async () =>
     setMetadata: (await request('PUT', `/files/${uuid}/metadata/key/`, ''))
       .status
   }).toEqual({ tags: 200, metadata: 200, setTags: 400, setMetadata: 400 })
+})
+
+it.each(['//example.invalid/files/', 'https://example.invalid/files/'])(
+  'sends the keys nowhere but to the API: not to %s',
+  async (path) => {
+    await expect(request('GET', path)).rejects.toThrow('Not sending the keys')
+  }
+)
+
+// Last: it reads what all the others sent.
+it('sent every request to the API itself, and deleted nothing', () => {
+  expect(sent.length).toBeGreaterThan(100)
+  expect(new Set(sent.map((each) => each.origin))).toEqual(new Set([origin]))
+  expect(new Set(sent.map(({ redirect }) => redirect))).toEqual(
+    new Set(['error'])
+  )
+  expect(sent.filter(({ method }) => method === 'DELETE')).toEqual([])
 })

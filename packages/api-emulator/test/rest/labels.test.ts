@@ -1,6 +1,6 @@
 import { beforeEach, expect, it } from 'vitest'
 import { resetSession } from '../../src/index.js'
-import { rest, upload } from '../emulator.js'
+import { rest, upload, uploadFile } from '../emulator.js'
 
 let path: string
 beforeEach(async () => {
@@ -39,6 +39,24 @@ it('keeps at most 50 metadata keys, and still replaces one of them', async () =>
   expect(
     Object.keys((await rest('GET', `${path}/metadata/`)).body)
   ).toHaveLength(50)
+})
+
+it('takes 50 metadata keys with an upload or a copy, and refuses 51', async () => {
+  const source = await upload()
+  const statuses = async (count: number) => {
+    const keys = Array.from({ length: count }, (_, index) => `k${index}`)
+    const metadata = Object.fromEntries(keys.map((key) => [key, 'one']))
+    const fields = Object.fromEntries(
+      keys.map((key) => [`metadata[${key}]`, 'one'])
+    )
+    const body = { source, metadata }
+    return [
+      (await uploadFile({ fields })).status,
+      (await rest('POST', '/files/local_copy/', { body })).status
+    ]
+  }
+  expect(await statuses(50)).toEqual([200, 201])
+  expect(await statuses(51)).toEqual([400, 400])
 })
 
 it('keeps a key that JavaScript objects have a meaning for', async () => {

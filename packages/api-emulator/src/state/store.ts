@@ -148,6 +148,9 @@ export type TelemetryEvent = Record<string, unknown>
 /** A `files[]` member, parsed once when its group is created. */
 export type GroupMember = { uuid: string; effects: string }
 
+/** A group belongs to a project the way a {@link StoredFile} does. */
+export type Group = { publicKey: string | null; members: GroupMember[] }
+
 export type Session = {
   files: Map<string, FileRecord>
   /**
@@ -162,7 +165,7 @@ export type Session = {
    * the current files.
    */
   searchIndex: { files: FileRecord[]; searches: number } | undefined
-  groups: Map<string, GroupMember[]>
+  groups: Map<string, Group>
   fromUrlJobs: Map<string, FromUrlJob>
   /**
    * Project and source url → the uuid it was last stored as, for
@@ -281,7 +284,7 @@ export const store = (
   return stored
 }
 
-/** Whether `publicKey`'s project sees a file or job; `null` sees them all. */
+/** Whether `publicKey`'s project sees a file, group or job; `null` sees all. */
 export const isVisibleTo = (
   owned: { publicKey?: string | null },
   publicKey: string | null
