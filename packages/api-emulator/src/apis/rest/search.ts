@@ -94,19 +94,20 @@ const strings = (
   return value
 }
 
-const SPECIAL = /[.*+?^${}()|[\]\\]/g
-
 /** `text` with every one of `words` in `<em>`, if it has them all. */
-const mark = (text: string, words: string[]) =>
-  words.every((word) => text.toLowerCase().includes(word))
-    ? text.replace(
-        new RegExp(
-          words.map((word) => word.replace(SPECIAL, '\\$&')).join('|'),
-          'gi'
-        ),
-        '<em>$&</em>'
-      )
-    : undefined
+const mark = (text: string, words: string[]) => {
+  const lower = text.toLowerCase()
+  if (!words.every((word) => lower.includes(word))) return undefined
+  let marked = ''
+  for (let index = 0; index < text.length;) {
+    const word = words.find((each) => lower.startsWith(each, index)) ?? ''
+    const end = index + (word.length || 1)
+    const part = text.slice(index, end)
+    marked += word ? `<em>${part}</em>` : part
+    index = end
+  }
+  return marked
+}
 
 const FULL_TEXT: Record<
   string,
