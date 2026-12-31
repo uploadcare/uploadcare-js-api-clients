@@ -26,7 +26,7 @@ const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve))
 export const emulatorHandlers = (
   options: EmulatorOptions = {}
 ): RequestHandler[] => {
-  const decide = createPolicy(options, globalThis.location?.origin)
+  const { decide } = createPolicy(options, globalThis.location?.origin)
   return [
     http.all('*', async ({ request }) => {
       const decision = decide(request)

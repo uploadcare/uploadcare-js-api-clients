@@ -1,5 +1,6 @@
 import { ClientRequestInterceptor } from '@mswjs/interceptors/ClientRequest'
 import { FetchInterceptor } from '@mswjs/interceptors/fetch'
+import { freshConnections } from './core/dispatcher.js'
 import { closing } from './core/responses.js'
 import { resetSession } from './index.js'
 import { answer, createPolicy } from './policy.js'
@@ -28,7 +29,7 @@ export type NodeEmulator = Emulator
  * One per process: both patch globals.
  */
 export const setupEmulator = (options: EmulatorOptions = {}): NodeEmulator => {
-  const decide = createPolicy(options)
+  const { decide, passesThrough } = createPolicy(options)
 
   const start = () => {
     const interceptors = [
@@ -77,7 +78,9 @@ export const setupEmulator = (options: EmulatorOptions = {}): NodeEmulator => {
       })
       interceptor.apply()
     }
+    const useOldConnections = freshConnections(passesThrough)
     return () => {
+      useOldConnections()
       for (const interceptor of interceptors) interceptor.dispose()
     }
   }
