@@ -151,6 +151,11 @@ export const mintAuthToken = async ({
   return `${signed}.${base64url(new Uint8Array(signature))}`
 }
 
+const MAX_OPERATIONS = 100_000
+
+const isStrings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string')
+
 /** Why no token may have this scope, if so. */
 const scopeProblem = (items: string[]) => {
   if (items.length === 0) return 'can not be empty'
@@ -221,13 +226,27 @@ const verifyAuthToken = async (
   if (claims.exp + CLOCK_LEEWAY_SECONDS < Date.now() / 1000)
     return [401, 'Expired token.', 'AccessTokenExpiredError']
 
-  const scope = claims.uc?.restrictions?.scope
-  if (Array.isArray(scope)) {
-    const items = scope.map(String)
-    const problem = scopeProblem(items)
+  // `null` is as good as nothing for both.
+  const scope = claims.uc?.restrictions?.scope ?? undefined
+  if (scope !== undefined && !isStrings(scope))
+    return invalid('uc.restrictions.scope must be a list of strings')
+  const operations = claims.uc?.restrictions?.limits?.operations ?? undefined
+  if (
+    operations !== undefined &&
+    !(
+      Number.isInteger(operations) &&
+      1 <= Number(operations) &&
+      Number(operations) <= MAX_OPERATIONS
+    )
+  )
+    return invalid(
+      `uc.restrictions.limits.operations must be an integer between 1 and ${MAX_OPERATIONS}`
+    )
+  if (scope !== undefined) {
+    const problem = scopeProblem(scope)
     if (problem !== undefined)
       return invalid(`uc.restrictions.scope ${problem}`)
-    const inScope = items.some((item) =>
+    const inScope = scope.some((item) =>
       item.endsWith('/*') ? path.startsWith(item.slice(0, -1)) : item === path
     )
     if (!inScope)
@@ -251,14 +270,21 @@ const bearerToken = (request: Request) =>
  */
 const REFUSE_SPENT_FIRST = ['/base/', '/multipart/start/', '/from_url/']
 
-/** The refusal, if the request's token has fewer than `count` operations left. */
-const refuseSpent = (request: Request, count: number) => {
+/** The request's token and its limit, if it has one. */
+const limitedToken = (request: Request) => {
   const token = bearerToken(request)
   if (!token) return undefined
   const claims = (decodeSegment(token.split('.')[1] ?? '') ?? {}) as Claims
   const limit = claims.uc?.restrictions?.limits?.operations
-  const spent = sessionOf(request).tokenOperations.get(token) ?? 0
-  return typeof limit === 'number' && spent + count > limit
+  return typeof limit === 'number' ? { token, limit } : undefined
+}
+
+/** The refusal, if the request's token has fewer than `count` operations left. */
+const refuseSpent = (request: Request, count: number) => {
+  const limited = limitedToken(request)
+  if (!limited) return undefined
+  const spent = sessionOf(request).tokenOperations.get(limited.token) ?? 0
+  return spent + count > limited.limit
     ? apiError(
         request,
         403,
@@ -280,13 +306,14 @@ const refuseSpent = (request: Request, count: number) => {
  * `/multipart/complete/` and `/derivative/status/` for not being in it.
  */
 export const spendOperations = (request: Request, count = 1) => {
-  const token = bearerToken(request)
+  const limited = limitedToken(request)
+  if (!limited) return undefined
   const refusal = refuseSpent(request, count)
-  if (token && !refusal) {
-    const { tokenOperations } = sessionOf(request)
-    tokenOperations.set(token, (tokenOperations.get(token) ?? 0) + count)
-  }
-  return refusal
+  if (refusal) return refusal
+  const { tokenOperations } = sessionOf(request)
+  const spent = tokenOperations.get(limited.token) ?? 0
+  tokenOperations.set(limited.token, spent + count)
+  return undefined
 }
 
 /**
@@ -301,8 +328,10 @@ export const spendOperations = (request: Request, count = 1) => {
  * 3. No token for a project with Signed Uploads on (the `signedUploads` preset):
  *    `SignatureRequiredError`.
  *
- * Unprotected routes (`/from_url/status/`, the part `PUT`, CDN, telemetry)
- * never get here, so they ignore `Authorization` the way the Upload API does.
+ * Unprotected routes (`/from_url/status/`, CDN, telemetry) never get here, so
+ * they ignore `Authorization` the way the Upload API does. The part `PUT` doesn't
+ * get here either, but drops the connection when it has one (see
+ * `multipart.ts`).
  */
 const authorize = async (
   request: Request,

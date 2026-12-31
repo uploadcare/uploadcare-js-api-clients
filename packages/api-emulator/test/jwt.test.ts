@@ -7,6 +7,7 @@ import {
 } from '../src/index.js'
 import { call, now, sign, token } from './emulator.js'
 import { jsonError } from './spec.js'
+import { sessionOf } from '../src/state/store.js'
 
 /**
  * Bearer-token auth — the gate `auth.ts`'s `protect` puts in front of every
@@ -180,6 +181,37 @@ it.each<[string, string[], string]>([
   )
 })
 
+it.each([['/multipart/*'], [[['/base/']]], [['/base/', 5]], [{ 0: '/base/' }]])(
+  'rejects the scope %j, which is not a list of texts',
+  async (scope) => {
+    await expectRejected(
+      await bearer(token({ uc: { restrictions: { scope } } })),
+      401,
+      'AccessTokenInvalidError',
+      'Invalid token. Reason: uc.restrictions.scope must be a list of strings'
+    )
+  }
+)
+
+it.each(['1', 1.5, 0, -1, 100_001, true, [1]])(
+  'rejects a limit of %j operations',
+  async (operations) => {
+    await expectRejected(
+      await bearer(token({ uc: { restrictions: { limits: { operations } } } })),
+      401,
+      'AccessTokenInvalidError',
+      'Invalid token. Reason: uc.restrictions.limits.operations must be an integer between 1 and 100000'
+    )
+  }
+)
+
+it.each([
+  [{ scope: null, limits: { operations: null } }],
+  [{ limits: { operations: 100_000 } }]
+])('accepts the restrictions %j', async (restrictions) => {
+  await expectUploaded(await bearer(token({ uc: { restrictions } })))
+})
+
 it('refuses an endpoint outside the scope', async () => {
   await expectRejected(
     await bearer(token({ uc: { restrictions: { scope: ['/multipart/*'] } } })),
@@ -268,6 +300,14 @@ describe('what `limits.operations` counts', () => {
     expect((await send(enough, 'POST', '/base/', files)).status).toBe(200)
     expect(session.files.size).toBe(before + 3)
     await expectSpent(enough)
+  })
+
+  it('nothing for a token without a limit', async () => {
+    resetSession()
+    await expectUploaded(await bearer(token({})))
+    expect(sessionOf(new Request('https://x.test')).tokenOperations.size).toBe(
+      0
+    )
   })
 
   it('none for a direct upload over 100 MB in all', async () => {
