@@ -246,18 +246,10 @@ const bearerToken = (request: Request) =>
   /^bearer +(\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1]
 
 /**
- * The endpoints with a price in the table at
- * https://uploadcare.com/docs/api/upload/authentication/#jwt-scope. The rest are
- * free: `/group/` by that table, `/info/`, `/group/info/`,
- * `/multipart/complete/` and `/derivative/status/` for not being in it.
+ * The endpoints that refuse a spent token before they look at the request. The
+ * derivative POSTs check their body first, and `/group/` is free.
  */
-const PRICED = [
-  '/base/',
-  '/multipart/start/',
-  '/from_url/',
-  '/derivative/image/generate/',
-  '/derivative/image/edit/'
-]
+const REFUSE_SPENT_FIRST = ['/base/', '/multipart/start/', '/from_url/']
 
 /** The refusal, if the request's token has fewer than `count` operations left. */
 const refuseSpent = (request: Request, count: number) => {
@@ -278,9 +270,14 @@ const refuseSpent = (request: Request, count: number) => {
 
 /**
  * Takes `count` operations off the limit of the request's Bearer token, or
- * answers the refusal when they are more than it has left. For a {@link PRICED}
- * route, behind {@link protect}, to call once nothing else can refuse the
- * request: a refused one costs nothing.
+ * answers the refusal when they are more than it has left. For a route behind
+ * {@link protect} to call once nothing else can refuse the request: a refused one
+ * costs nothing.
+ *
+ * The routes that call it are the ones with a price in the table at
+ * https://uploadcare.com/docs/api/upload/authentication/#jwt-scope. The rest are
+ * free: `/group/` by that table, `/info/`, `/group/info/`,
+ * `/multipart/complete/` and `/derivative/status/` for not being in it.
  */
 export const spendOperations = (request: Request, count = 1) => {
   const token = bearerToken(request)
@@ -333,8 +330,9 @@ const authorize = async (
     const path = pathname.endsWith('/') ? pathname : `${pathname}/`
     const rejection = await verifyAuthToken(token, path)
     if (rejection) return apiError(request, ...rejection)
-    // A spent token is refused before the request itself is looked at.
-    return PRICED.includes(path) ? refuseSpent(request, 1) : undefined
+    return REFUSE_SPENT_FIRST.includes(path)
+      ? refuseSpent(request, 1)
+      : undefined
   }
 
   const session = sessionOf(request)

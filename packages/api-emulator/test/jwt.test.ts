@@ -304,18 +304,23 @@ describe('what `limits.operations` counts', () => {
     await expectSpent(limited)
   })
 
-  it('refuses a spent token before it looks at the request, but not for a group', async () => {
+  it('refuses a spent token before it looks at an upload, but not for a group', async () => {
     const limited = limitedTo(1)
     await expectUploaded(await bearer(limited))
     for (const [path, body] of [
       ['/base/', form({})],
       ['/multipart/start/', start('1')],
-      ['/from_url/', null],
-      ['/derivative/image/edit/', '{}']
+      ['/from_url/', null]
     ] as const)
       expect(await (await send(limited, 'POST', path, body)).text()).toBe(
         'The operation limit of the token is exhausted.'
       )
+    // The derivative endpoints look at the request first.
+    const generate = '/derivative/image/generate/'
+    expect((await send(limited, 'POST', generate, '{}')).status).toBe(400)
+    expect(
+      (await send(limited, 'POST', generate, JSON.stringify(picture))).status
+    ).toBe(403)
     const group = form({ 'files[0]': DEMO_IMAGE_UUID })
     expect((await send(limited, 'POST', '/group/', group)).status).toBe(200)
   })
