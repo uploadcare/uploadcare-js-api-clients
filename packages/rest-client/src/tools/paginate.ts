@@ -6,6 +6,9 @@ function constructPageOptions<Options>(pageUrl: string, options: Options) {
   const searchParams = Object.fromEntries(url.searchParams)
   const pageOptions: Options = {
     ...options,
+    // The link says where its page is, whatever the first page started from.
+    from: undefined,
+    to: undefined,
     ...searchParams
   }
   return pageOptions

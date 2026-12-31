@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest'
 import { listOfFiles } from '../api/file/listOfFiles'
+import { listOfGroups } from '../api/group/listOfGroups'
 import { paginate, Paginator } from './paginate'
 import { testSettings } from '../../test/helpers'
 
@@ -66,6 +67,26 @@ describe('Paginator', () => {
 
       expect(firstPage).toEqual(prevPage)
     })
+
+    it.each([
+      ['files', listOfFiles],
+      ['groups', listOfGroups]
+    ])(
+      'should return the page before, not the first one: %s',
+      async (_, list) => {
+        const paginator = new Paginator<
+          { limit: number },
+          typeof testSettings,
+          unknown,
+          unknown
+        >(list, { limit: 1 }, testSettings)
+        await paginator.next()
+        const secondPage = await paginator.next()
+        await paginator.next()
+
+        expect((await paginator.prev())?.results).toEqual(secondPage?.results)
+      }
+    )
 
     it('should return null if there is no prev page', async () => {
       const paginator = new Paginator(listOfFiles, {}, testSettings)
