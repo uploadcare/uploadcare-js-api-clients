@@ -155,16 +155,6 @@ it('adds appdata only when asked, and answers what a test put there', async () =
   ).toHaveProperty('appdata', { uc_clamav_virus_scan: scan })
 })
 
-it.each([
-  ['GET', `/files/${UNKNOWN}/`],
-  ['GET', '/files/not-a-uuid/'],
-  ['PUT', `/files/${UNKNOWN}/storage/`],
-  ['DELETE', `/files/${UNKNOWN}/storage/`],
-  ['GET', `/files/${UNKNOWN}/tags/`]
-])('answers 404 to %s %s', async (method, path) => {
-  expect(await rest(method, path)).toEqual(NOT_FOUND)
-})
-
 it('stores, deletes and brings back a file', async () => {
   const uuid = await upload({ fields: { UPLOADCARE_STORE: '0' } })
   const path = `/files/${uuid}/storage/`
@@ -209,6 +199,13 @@ it('leaves null in a group for a deleted member', async () => {
   })
 })
 
+it('names even a uuid that JavaScript objects have a meaning for', async () => {
+  const { body } = await rest('PUT', '/files/storage/', {
+    body: ['__proto__']
+  })
+  expect(JSON.stringify(body.problems)).toBe('{"__proto__":"Invalid"}')
+})
+
 it('stores and deletes in batches, naming the uuids it could not', async () => {
   const uuids = [await upload(), await upload()]
   for (const method of ['PUT', 'DELETE']) {
@@ -225,20 +222,6 @@ it('stores and deletes in batches, naming the uuids it could not', async () => {
       method === 'DELETE'
     )
   }
-})
-
-it.each([
-  [{}, 'Expected list of UUIDs.'],
-  [[], 'List of UUIDs can not be empty.'],
-  [
-    Array.from({ length: 101 }, (_, index) => `${index}`),
-    'Maximum UUIDs per request is exceeded. The limit is 100.'
-  ]
-])('refuses a bad batch (%#)', async (body, detail) => {
-  expect(await rest('PUT', '/files/storage/', { body })).toEqual({
-    status: 400,
-    body: { detail }
-  })
 })
 
 it.each([
@@ -272,19 +255,13 @@ it.each([
   )
 })
 
-it('leaves a copy temporary unless asked, and refuses an unknown source', async () => {
+it('leaves a copy temporary unless asked', async () => {
   const { body } = await rest<{ result: { datetime_stored: unknown } }>(
     'POST',
     '/files/local_copy/',
     { body: { source: await upload() } }
   )
   expect(body.result.datetime_stored).toBeNull()
-  expect(
-    await rest('POST', '/files/local_copy/', {
-      body: { source: UNKNOWN },
-      offSpec: 'the real API answers 404, which the spec leaves out'
-    })
-  ).toEqual(NOT_FOUND)
 })
 
 it.each(['datetime_uploaded', '-datetime_uploaded'])(
@@ -338,7 +315,12 @@ it.each([
   ['Uploadcare', 'Incorrect authentication credentials.'],
   ['Uploadcare.Simple nokeys', 'Incorrect authentication credentials.'],
   ['Uploadcare.Simple nosuchkey:x', 'Public key nosuchkey not found.'],
-  ['Uploadcare nosuchkey:x', 'Public key nosuchkey not found.']
+  ['Uploadcare nosuchkey:x', 'Public key nosuchkey not found.'],
+  ['Uploadcare.Simple demopublickey:', 'Secret key not found.'],
+  [
+    'Uploadcare demopublickey:',
+    'Invalid signature. Please check your secret key.'
+  ]
 ])('answers 401 to Authorization: %s', async (authorization, detail) => {
   const response = await call('https://api.uploadcare.com/files/', {
     headers: { accept: ACCEPT, ...(authorization ? { authorization } : {}) }
@@ -360,17 +342,11 @@ it('takes a signed request, and one for a project a preset named', async () => {
   ).toBe(DEMO_FILES.length + 1)
 })
 
-it('answers 406 without the version, and 404 without the trailing slash', async () => {
-  expect(
-    (await rest('GET', '/files/', { headers: { accept: 'text/html' } })).status
-  ).toBe(406)
+it('answers 404 without the trailing slash', async () => {
   const response = await callRest('GET', '/files', {
     offSpec: 'a page of HTML, not an operation'
   })
-  expect([response.status, await response.text()]).toEqual([
-    404,
-    '<h1>Page not found</h1>\n'
-  ])
+  expect(response.status).toBe(404)
 })
 
 it.each([

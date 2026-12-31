@@ -20,17 +20,34 @@ it('sets, reads and deletes metadata', async () => {
     'my:key.1': 'two'
   })
   expect((await rest('DELETE', key)).status).toBe(204)
+  // Again: there is nothing to delete, and that is fine.
+  expect((await rest('DELETE', key)).status).toBe(204)
   expect((await rest('GET', `${path}/metadata/`)).body).toEqual({})
 })
 
-it.each(['', 'x'.repeat(513), 5, null])(
-  'refuses %j as a metadata value',
-  async (body) => {
-    expect((await rest('PUT', `${path}/metadata/key/`, { body })).status).toBe(
-      400
-    )
-  }
-)
+it('keeps at most 50 metadata keys, and still replaces one of them', async () => {
+  const keys = Array.from({ length: 50 }, (_, index) => `k${index}`)
+  for (const key of keys)
+    await rest('PUT', `${path}/metadata/${key}/`, { body: 'one' })
+
+  expect(
+    (await rest('PUT', `${path}/metadata/k50/`, { body: 'one' })).status
+  ).toBe(400)
+  expect(
+    (await rest('PUT', `${path}/metadata/k0/`, { body: 'two' })).status
+  ).toBe(200)
+  expect(
+    Object.keys((await rest('GET', `${path}/metadata/`)).body)
+  ).toHaveLength(50)
+})
+
+it('keeps a key that JavaScript objects have a meaning for', async () => {
+  const uuid = await upload({ fields: { 'metadata[__proto__]': 'one' } })
+  expect(await rest('GET', `/files/${uuid}/metadata/__proto__/`)).toEqual({
+    status: 200,
+    body: 'one'
+  })
+})
 
 it('replaces tags, normalized, and reports what changed', async () => {
   expect(
@@ -71,14 +88,10 @@ it('adds and deletes tags in one request, deleting first', async () => {
   })
 })
 
-it.each([
-  ['PUT', { tags: 'cat' }],
-  ['PUT', {}],
-  ['PUT', { tags: ['two words'] }],
-  ['PUT', { tags: ['x'.repeat(101)] }],
-  ['PATCH', { add: Array.from({ length: 49 }, (_, index) => `t${index}`) }]
-])('refuses bad tags (%#) and changes nothing', async (method, body) => {
-  expect((await rest(method, `${path}/tags/`, { body })).status).toBe(400)
+it('changes nothing when it refuses tags', async () => {
+  const add = Array.from({ length: 49 }, (_, index) => `t${index}`)
+  const { status } = await rest('PATCH', `${path}/tags/`, { body: { add } })
+  expect(status).toBe(400)
   expect((await rest('GET', `${path}/tags/`)).body).toEqual({
     tags: ['cat', 'old']
   })

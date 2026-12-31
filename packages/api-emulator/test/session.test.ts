@@ -5,7 +5,8 @@ import {
   DEMO_FILES,
   DEMO_IMAGE_UUID,
   EDITOR_IMAGE_UUID,
-  resetSession
+  resetSession,
+  type StoredFile
 } from '../src/index.js'
 import { call, createGroup, upload } from './emulator.js'
 
@@ -117,4 +118,17 @@ it('starts every session with the named demo files, which are all of DEMO_FILES'
       status: 200,
       body: { uuid }
     })
+})
+
+// Checked by `tsc`: a required field here breaks everyone who builds one.
+it('asks no more of a StoredFile than it did before the REST API', () => {
+  const file: StoredFile = {
+    uuid: DEMO_IMAGE_UUID,
+    name: 'a.jpg',
+    size: 0,
+    mimeType: 'image/jpeg',
+    bytes: new Uint8Array(),
+    isStored: true
+  }
+  expect(file.uuid).toBe(DEMO_IMAGE_UUID)
 })

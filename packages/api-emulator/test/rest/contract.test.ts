@@ -3,21 +3,23 @@ import { createFetch, DEMO_IMAGE_UUID, resetSession } from '../../src/index.js'
 
 /**
  * What the emulator shares with the real REST API, asserted the same way
- * against both; see `../contract.test.ts`. `npm run test:contract` sends these
- * to the real API, with the keys of rest-client's test project. Every request
- * either reads or is refused, so a run changes nothing in the project. Only
- * statuses, messages and the shape of an answer are compared, so a failure
- * prints nothing about the project's files.
+ * against both; see `../contract.test.ts`. With `REST_CONTRACT_BASE_URL` set
+ * (`npm run test:contract` does), these go there instead of to the emulator,
+ * with the keys of rest-client's test project. Every request either reads or is
+ * refused, so a run changes nothing in the project. Only statuses, messages and
+ * the shape of an answer are compared, so a failure prints nothing about the
+ * project's files.
  */
 
-const isReal = process.env.CONTRACT_BASE_URL !== undefined
 const {
+  REST_CONTRACT_BASE_URL: baseUrl,
   REST_CLIENT_DEFAULT_PUBLIC_KEY: publicKey,
   REST_CLIENT_DEFAULT_SECRET_KEY: secretKey
 } = process.env
+const isReal = baseUrl !== undefined
 if (isReal && !(publicKey && secretKey))
   throw new Error(
-    'CONTRACT_BASE_URL is set, but REST_CLIENT_DEFAULT_PUBLIC_KEY and REST_CLIENT_DEFAULT_SECRET_KEY are not'
+    'REST_CONTRACT_BASE_URL is set, but REST_CLIENT_DEFAULT_PUBLIC_KEY and REST_CLIENT_DEFAULT_SECRET_KEY are not'
   )
 
 const send = isReal ? fetch : createFetch()
@@ -38,16 +40,20 @@ const request = async (
   body?: unknown,
   headers: Record<string, string> = {}
 ) => {
-  const response = await send(new URL(path, 'https://api.uploadcare.com'), {
-    method,
-    headers: {
-      accept: 'application/vnd.uploadcare-v0.7+json',
-      authorization: AUTHORIZATION,
-      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-      ...headers
-    },
-    body: body === undefined ? null : JSON.stringify(body)
-  })
+  const response = await send(
+    new URL(path, baseUrl ?? 'https://api.uploadcare.com'),
+    {
+      method,
+      headers: {
+        accept: 'application/vnd.uploadcare-v0.7+json',
+        authorization: AUTHORIZATION,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...headers
+      },
+      body:
+        body === undefined ? null : body === BROKEN ? '{' : JSON.stringify(body)
+    }
+  )
   const text = await response.text()
   const isJson = response.headers.get('content-type')?.includes('json')
   return { status: response.status, body: isJson ? JSON.parse(text) : text }
@@ -57,6 +63,8 @@ beforeEach(() => {
   resetSession()
 })
 
+/** Sent as a body that isn't JSON. */
+const BROKEN = Symbol('{')
 const NOT_FOUND = { detail: 'Not found.' }
 const PAGE_NOT_FOUND = '<h1>Page not found</h1>\n'
 const TOO_MANY = Array.from({ length: 51 }, (_, index) => `t${index}`)
@@ -85,7 +93,6 @@ it.each<[string, string, unknown, number, unknown]>([
   ['GET', `/files/${LABELED}/metadata/no-such-key/`, undefined, 404, NOT_FOUND],
   ['PUT', `/files/${UNKNOWN}/metadata/key/`, 'value', 404, NOT_FOUND],
   ['DELETE', `/files/${UNKNOWN}/metadata/key/`, undefined, 404, NOT_FOUND],
-  ['DELETE', `/files/${LABELED}/metadata/no-such-key/`, undefined, 204, ''],
   [
     'PUT',
     `/files/${LABELED}/metadata/key/`,
@@ -135,6 +142,34 @@ it.each<[string, string, unknown, number, unknown]>([
     { add: [NOT_A_LIST] }
   ],
   ['PATCH', `/files/${UNKNOWN}/tags/`, { add: TOO_MANY }, 404, NOT_FOUND],
+  [
+    'PATCH',
+    `/files/${UNKNOWN}/tags/`,
+    { add: null },
+    400,
+    { add: ['This field may not be null.'] }
+  ],
+  [
+    'PATCH',
+    `/files/${UNKNOWN}/tags/`,
+    { delete: ['two words'] },
+    400,
+    { delete: { 0: [BAD_TAG] } }
+  ],
+  [
+    'PATCH',
+    `/files/${UNKNOWN}/tags/`,
+    [],
+    400,
+    { non_field_errors: ['Invalid data. Expected a dictionary, but got list.'] }
+  ],
+  [
+    'PATCH',
+    `/files/${UNKNOWN}/tags/`,
+    BROKEN,
+    400,
+    { detail: expect.stringMatching(/^JSON parse error/) }
+  ],
   [
     'PUT',
     `/files/${FILE}/tags/`,
@@ -354,6 +389,16 @@ it.each<[string, unknown, unknown]>([
     '',
     { tags: { any: Array.from({ length: 51 }, () => 'cat') } },
     { tags: { any: ['Ensure this field has no more than 50 elements.'] } }
+  ],
+  [
+    '',
+    { tags: { all: TOO_MANY } },
+    { tags: { all: ['Ensure this field has no more than 50 elements.'] } }
+  ],
+  [
+    '',
+    { tags: { none: TOO_MANY } },
+    { tags: { none: ['Ensure this field has no more than 50 elements.'] } }
   ],
   [
     '',

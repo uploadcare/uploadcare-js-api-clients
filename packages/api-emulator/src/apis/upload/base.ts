@@ -13,7 +13,7 @@ export const baseRoutes: Route[] = [
   route(
     'POST',
     '/base/',
-    protect(async ({ request }) => {
+    protect(async ({ request, publicKey }) => {
       const form = await request.formData()
       const part = form.get('file')
       if (!(part instanceof File)) {
@@ -34,6 +34,7 @@ export const baseRoutes: Route[] = [
         name: part.name,
         mimeType: part.type || 'application/octet-stream',
         bytes,
+        publicKey,
         isStored: storedBy(form.get('UPLOADCARE_STORE')),
         ...labels
       })

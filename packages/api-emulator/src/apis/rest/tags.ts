@@ -1,6 +1,6 @@
-import { jsonRecord } from '../../core/body.js'
+import { isRecord } from '../../core/body.js'
 import { route, type Route } from '../../core/router.js'
-import type { StoredFile } from '../../state/store.js'
+import type { FileRecord } from '../../state/store.js'
 import { normalizeTags, tagProblem, tooManyTags } from '../../state/tags.js'
 import {
   notFound,
@@ -11,7 +11,7 @@ import {
   restJson,
   withFile
 } from './respond.js'
-import { isStrings, itemProblems, listProblem } from './validate.js'
+import { isStrings, itemProblems, listProblem, typeName } from './validate.js'
 
 /**
  * The tags in one field of a body, or the answer that refuses them: before the
@@ -25,10 +25,26 @@ const tagsIn = (field: string, value: unknown) => {
     : restJson({ [field]: problem }, 400)
 }
 
+/** The fields of a body, or the answer that refuses what isn't an object. */
+const fieldsOf = async (request: Request) => {
+  const body: unknown = await request.json().catch(() => undefined)
+  if (isRecord(body)) return body
+  return body === undefined
+    ? restError(400, 'JSON parse error.')
+    : restJson(
+        {
+          non_field_errors: [
+            `Invalid data. Expected a dictionary, but got ${typeName(body)}.`
+          ]
+        },
+        400
+      )
+}
+
 const fileIn = ({ session, params, publicKey }: RestContext) =>
   recordOf(session, params.uuid ?? '', publicKey)
 
-const setTags = (file: StoredFile, next: string[]) => {
+const setTags = (file: FileRecord, next: string[]) => {
   const previous = file.tags
   const added = next.filter((tag) => !previous.includes(tag)).toSorted()
   const deleted = previous.filter((tag) => !next.includes(tag)).toSorted()
@@ -47,7 +63,9 @@ export const tagsRoutes: Route[] = [
     'PUT',
     '/files/:uuid/tags/',
     rest(async (context) => {
-      const tags = tagsIn('tags', (await jsonRecord(context.request))?.tags)
+      const body = await fieldsOf(context.request)
+      if (body instanceof Response) return body
+      const tags = tagsIn('tags', body.tags)
       if (tags instanceof Response) return tags
       const problem = tooManyTags(tags)
       if (problem !== undefined) return restJson({ tags: [problem] }, 400)
@@ -59,10 +77,12 @@ export const tagsRoutes: Route[] = [
     'PATCH',
     '/files/:uuid/tags/',
     rest(async (context) => {
-      const body = (await jsonRecord(context.request)) ?? {}
-      const added = tagsIn('add', body.add ?? [])
+      const body = await fieldsOf(context.request)
+      if (body instanceof Response) return body
+      const { add = [], delete: remove = [] } = body
+      const added = tagsIn('add', add)
       if (added instanceof Response) return added
-      const deleted = tagsIn('delete', body.delete ?? [])
+      const deleted = tagsIn('delete', remove)
       if (deleted instanceof Response) return deleted
       const file = fileIn(context)
       if (!file) return notFound()

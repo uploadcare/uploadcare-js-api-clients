@@ -4,7 +4,7 @@ import {
   fileOf,
   isVisibleTo,
   type Session,
-  type StoredFile,
+  type FileRecord,
   UUID
 } from '../../state/store.js'
 import { normalizeTags } from '../../state/tags.js'
@@ -40,7 +40,7 @@ type Highlight = {
  * A condition's verdict on a file: `false`, or what it highlights (nothing, for
  * a filter).
  */
-type Condition = (file: StoredFile) => Highlight | boolean
+type Condition = (file: FileRecord) => Highlight | boolean
 
 /** Thrown by the parsers below; `searchFiles` answers it as a 400. */
 class InvalidSearch extends Error {
@@ -111,7 +111,7 @@ const mark = (text: string, words: string[]) => {
 
 const FULL_TEXT: Record<
   string,
-  (file: StoredFile, words: string[]) => Highlight | undefined
+  (file: FileRecord, words: string[]) => Highlight | undefined
 > = {
   original_filename: (file, words) => {
     const marked = mark(file.name, words)
@@ -145,7 +145,7 @@ const wordsOf = (value: unknown) =>
 const TOO_SHORT = ['Must be at least 4 characters.']
 
 /** Whether `query` is the file's uuid, which also ranks it first. */
-const isUuidOf = (query: unknown, file: StoredFile) =>
+const isUuidOf = (query: unknown, file: FileRecord) =>
   typeof query === 'string' && query.trim().toLowerCase() === file.uuid
 
 const parseQuery = (value: unknown): Condition => {
@@ -163,10 +163,10 @@ const parseQuery = (value: unknown): Condition => {
 const parsePhrase = (value: unknown): Condition | undefined => {
   const searches = Object.entries(object('phrase', value)).flatMap(
     ([field, text]) => {
-      const search = FULL_TEXT[field]
+      const search = Object.hasOwn(FULL_TEXT, field) && FULL_TEXT[field]
       if (!search) return []
       const words = wordsOf(text) ?? refuse('phrase', { [field]: TOO_SHORT })
-      return [(file: StoredFile) => search(file, words)]
+      return [(file: FileRecord) => search(file, words)]
     }
   )
   if (searches.length === 0) return undefined
@@ -176,7 +176,7 @@ const parsePhrase = (value: unknown): Condition | undefined => {
   }
 }
 
-const exactValue = (file: StoredFile, field: string) => {
+const exactValue = (file: FileRecord, field: string) => {
   if (field === 'uuid') return file.uuid
   if (field === 'original_filename') return file.name
   if (field === 'detected_mime_type') return file.mimeType
@@ -221,16 +221,16 @@ const parseRange = (
   value: unknown,
   toNumber: (bound: unknown) => number,
   problem: string,
-  actual: (file: StoredFile) => number
+  actual: (file: FileRecord) => number
 ): Condition => {
   const bounds = Object.entries(object(field, value)).flatMap(
     ([operator, bound]) => {
-      const compare = COMPARE[operator]
+      const compare = Object.hasOwn(COMPARE, operator) && COMPARE[operator]
       if (!compare) return []
       const limit = toNumber(bound)
       return Number.isNaN(limit)
         ? refuse(field, { [operator]: [problem] })
-        : [(file: StoredFile) => compare(actual(file) - limit)]
+        : [(file: FileRecord) => compare(actual(file) - limit)]
     }
   )
   if (bounds.length === 0)
@@ -291,7 +291,7 @@ const CONDITIONS: Record<string, (value: unknown) => Condition | undefined> = {
   tags: parseTags
 }
 
-type Order = (a: StoredFile, b: StoredFile) => number
+type Order = (a: FileRecord, b: FileRecord) => number
 
 const byText = (a: string, b: string) => Number(a > b) - Number(a < b)
 
@@ -318,7 +318,7 @@ const parseSort = (body: Record<string, unknown>) => {
     const sign = key.startsWith('-') ? -1 : 1
     return {
       name,
-      compare: (a: StoredFile, b: StoredFile) => sign * order(a, b)
+      compare: (a: FileRecord, b: FileRecord) => sign * order(a, b)
     }
   })
   if (new Set(sort).size < sort.length)
@@ -327,7 +327,7 @@ const parseSort = (body: Record<string, unknown>) => {
   const twice = names.filter((name, index) => names.indexOf(name) < index)
   if (twice.length > 0)
     refuse('sort', [`Cannot use both directions for: ${pythonList(twice)}.`])
-  return (a: StoredFile, b: StoredFile) => {
+  return (a: FileRecord, b: FileRecord) => {
     for (const { compare } of keys) {
       const result = compare(a, b)
       if (result !== 0) return result

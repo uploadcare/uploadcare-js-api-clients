@@ -26,11 +26,16 @@ export type StoredFile = {
   image?: StoredImage
   isStored: boolean
   /**
-   * The project it belongs to, set by the `storedFile` preset: another
-   * project's `/info/` and `/group/` can't find it. Every project's when
-   * absent.
+   * The project it belongs to: another one's key can't find it. Every project's
+   * when absent, like the demo files.
    */
   publicKey?: string
+  /** What `include=appdata` answers: add-on results by add-on name. */
+  appdata?: Record<string, unknown>
+}
+
+/** A {@link StoredFile} with what only the REST API answers. */
+export type FileRecord = StoredFile & {
   /**
    * ISO 8601 with microseconds, as the REST API writes it. No two files of a
    * session share one, so `from` paging can't skip or repeat a file.
@@ -42,8 +47,6 @@ export type StoredFile = {
   datetimeRemoved: string | null
   metadata: Record<string, string>
   tags: string[]
-  /** What `include=appdata` answers: add-on results by add-on name. */
-  appdata: Record<string, unknown>
 }
 
 /**
@@ -72,6 +75,7 @@ export type MultipartUpload = {
   isStored: boolean
   metadata: Record<string, string>
   tags: string[]
+  publicKey: string | null
   parts: (Uint8Array<ArrayBuffer> | undefined)[]
 }
 
@@ -87,6 +91,7 @@ export type DerivativeJob = {
   isStored: boolean
   mimeType: string
   bytes: Uint8Array<ArrayBuffer>
+  publicKey: string | null
   file?: StoredFile
 }
 
@@ -144,23 +149,24 @@ export type TelemetryEvent = Record<string, unknown>
 export type GroupMember = { uuid: string; effects: string }
 
 export type Session = {
-  files: Map<string, StoredFile>
+  files: Map<string, FileRecord>
   /**
    * Files deleted through the REST API, which still answers for them. Apart from
    * `files`, so the CDN and the Upload API no longer find them.
    */
-  removed: Map<string, StoredFile>
+  removed: Map<string, FileRecord>
   /** The last `timestamp()`, in microseconds. */
   clock: number
   /**
    * The `searchLag` preset: what the next `searches` searches see instead of
    * the current files.
    */
-  searchIndex: { files: StoredFile[]; searches: number } | undefined
+  searchIndex: { files: FileRecord[]; searches: number } | undefined
   groups: Map<string, GroupMember[]>
   fromUrlJobs: Map<string, FromUrlJob>
   /**
-   * Source url → the uuid it was last stored as, for `check_URL_duplicates`.
+   * Project and source url → the uuid it was last stored as, for
+   * `check_URL_duplicates`.
    * Only written when `save_URL_duplicates` asked for it, which is what the
    * real API keys its dedup index on.
    */
@@ -244,40 +250,45 @@ export const timestamp = (session: Session) => {
 }
 
 export type NewFile = Pick<
-  StoredFile,
-  'name' | 'mimeType' | 'bytes' | 'isStored' | 'publicKey'
+  FileRecord,
+  'name' | 'mimeType' | 'bytes' | 'isStored'
 > &
-  Partial<Pick<StoredFile, 'metadata' | 'tags'>>
+  Partial<Pick<FileRecord, 'metadata' | 'tags'>> & {
+    publicKey?: string | null
+  }
 
 /** Keeps `file` under `uuid` (a fresh one by default), sized from its bytes. */
 export const store = (
   session: Session,
   file: NewFile,
   uuid = nextUuid(session)
-): StoredFile => {
+): FileRecord => {
   const now = timestamp(session)
-  const stored: StoredFile = {
+  const stored: FileRecord = {
     metadata: {},
     tags: [],
     ...file,
+    publicKey: file.publicKey ?? undefined,
     uuid,
     size: file.bytes.byteLength,
     image: imageSize(file.bytes),
     datetimeUploaded: now,
     datetimeStored: file.isStored ? now : null,
-    datetimeRemoved: null,
-    appdata: {}
+    datetimeRemoved: null
   }
   session.removed.delete(uuid)
   session.files.set(uuid, stored)
   return stored
 }
 
-/** Whether `publicKey`'s project sees `file`; `null` sees every file. */
-export const isVisibleTo = (file: StoredFile, publicKey: string | null) =>
-  file.publicKey === undefined ||
+/** Whether `publicKey`'s project sees a file or job; `null` sees them all. */
+export const isVisibleTo = (
+  owned: { publicKey?: string | null },
+  publicKey: string | null
+) =>
+  (owned.publicKey ?? null) === null ||
   publicKey === null ||
-  file.publicKey === publicKey
+  owned.publicKey === publicKey
 
 /**
  * `uuid`'s file as `publicKey`'s project sees it; `null` (a Bearer token stood
@@ -319,7 +330,7 @@ export const imageInfo = (file: Pick<StoredFile, 'image'>) =>
 
 /** The `/info/` payload, which is also what `from_url` and `/group/` embed. */
 export const fileInfo = (
-  file: Omit<StoredFile, `datetime${string}` | 'tags' | 'appdata'>
+  file: StoredFile & Partial<Pick<FileRecord, 'metadata'>>
 ) => {
   const image = imageInfo(file)
   const [type, subtype] = file.mimeType.split('/')
@@ -341,7 +352,7 @@ export const fileInfo = (
     is_ready: true,
     filename: sanitize(file.name),
     mime_type: file.mimeType,
-    metadata: file.metadata
+    metadata: file.metadata ?? {}
   }
 }
 
@@ -359,10 +370,10 @@ export const storeStockImage = (
   name: string,
   isStored: boolean,
   uuid?: string,
-  labels?: Pick<NewFile, 'metadata' | 'tags'>
+  rest?: Pick<NewFile, 'metadata' | 'tags' | 'publicKey'>
 ) =>
   store(
     session,
-    { name, mimeType: 'image/jpeg', bytes: STOCK_IMAGE, isStored, ...labels },
+    { name, mimeType: 'image/jpeg', bytes: STOCK_IMAGE, isStored, ...rest },
     uuid
   )

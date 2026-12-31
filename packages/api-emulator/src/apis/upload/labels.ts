@@ -10,16 +10,16 @@ export const labelsOf = (
   request: Request,
   fields: Iterable<[string, FormDataEntryValue]>
 ) => {
-  const metadata: Record<string, string> = {}
+  const metadata: [string, string][] = []
   let tags: string[] = []
   for (const [name, value] of fields) {
     if (typeof value !== 'string') continue
     const key = /^metadata\[(.+)\]$/.exec(name)?.[1]
-    if (key !== undefined) metadata[key] = value
+    if (key !== undefined) metadata.push([key, value])
     if (name === 'tags') tags = normalizeTags(value.split(','))
   }
   const problem = tooManyTags(tags) ?? tags.map(tagProblem).find(Boolean)
   return problem === undefined
-    ? { metadata, tags }
+    ? { metadata: Object.fromEntries(metadata), tags }
     : apiError(request, 400, problem, 'UploadViewsError')
 }

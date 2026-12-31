@@ -5,7 +5,7 @@ import {
   isVisibleTo,
   type Session,
   store,
-  type StoredFile,
+  type FileRecord,
   timestamp,
   UUID
 } from '../../state/store.js'
@@ -23,7 +23,7 @@ import {
 } from './respond.js'
 
 /** Storing a deleted file brings it back. */
-const storeFile = (session: Session, file: StoredFile) => {
+const storeFile = (session: Session, file: FileRecord) => {
   if (file.datetimeRemoved) {
     session.removed.delete(file.uuid)
     session.files.set(file.uuid, file)
@@ -33,7 +33,7 @@ const storeFile = (session: Session, file: StoredFile) => {
   file.datetimeStored = timestamp(session)
 }
 
-const deleteFile = (session: Session, file: StoredFile) => {
+const deleteFile = (session: Session, file: FileRecord) => {
   if (file.datetimeRemoved) return
   session.files.delete(file.uuid)
   session.removed.set(file.uuid, file)
@@ -60,17 +60,24 @@ const changeMany = (change: Change) =>
         400,
         'Maximum UUIDs per request is exceeded. The limit is 100.'
       )
-    const problems: Record<string, string> = {}
+    const problems: [string, string][] = []
     const result = uuids.flatMap((uuid) => {
       const file = recordOf(session, uuid, publicKey)
       if (!file) {
-        problems[uuid] = UUID.test(uuid) ? 'Missing in the project' : 'Invalid'
+        problems.push([
+          uuid,
+          UUID.test(uuid) ? 'Missing in the project' : 'Invalid'
+        ])
         return []
       }
       change(session, file)
       return [restFile(request, file)]
     })
-    return restJson({ status: 'ok', problems, result })
+    return restJson({
+      status: 'ok',
+      problems: Object.fromEntries(problems),
+      result
+    })
   })
 
 /** A limit that makes no sense is ignored, not refused. */
@@ -96,7 +103,7 @@ const listFiles = ({ request, session, publicKey }: RestContext) => {
     if (bound !== null && Number.isNaN(microsecondsOf(bound)))
       return restError(400, `'${bound}' is not valid iso8601 datetime.`)
 
-  const mine = (files: Map<string, StoredFile>) =>
+  const mine = (files: Map<string, FileRecord>) =>
     [...files.values()].filter((file) => isVisibleTo(file, publicKey))
   const present = mine(session.files)
   const removed = mine(session.removed)
@@ -111,7 +118,7 @@ const listFiles = ({ request, session, publicKey }: RestContext) => {
     )
 
   /** Whether `file` is at `bound` or after it, in the order asked for. */
-  const reaches = (file: StoredFile, bound: string) => {
+  const reaches = (file: FileRecord, bound: string) => {
     const distance =
       microsecondsOf(file.datetimeUploaded) - microsecondsOf(bound)
     return descending ? distance <= 0 : distance >= 0
@@ -173,7 +180,7 @@ const copyFile = async ({ request, session, publicKey }: RestContext) => {
     name: original.name,
     mimeType: original.mimeType,
     bytes: original.bytes,
-    publicKey: original.publicKey,
+    publicKey,
     isStored: String(body.store) === 'true',
     metadata: isRecord(body.metadata)
       ? Object.fromEntries(

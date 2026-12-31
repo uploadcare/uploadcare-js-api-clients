@@ -7,7 +7,8 @@ import {
   nextUuid,
   sessionOf,
   type GroupMember,
-  type Session
+  type Session,
+  type StoredFile
 } from '../../state/store.js'
 
 /**
@@ -43,14 +44,13 @@ const parseMember = (raw: string): GroupMember | undefined => {
 }
 
 /** What a `<uuid>~N` group reference member reports as. */
-const stubFile = (uuid: string): Parameters<typeof fileInfo>[0] => ({
+const stubFile = (uuid: string): StoredFile => ({
   uuid,
   name: uuid,
   size: 0,
   mimeType: 'application/octet-stream',
   bytes: new Uint8Array(),
-  isStored: false,
-  metadata: {}
+  isStored: false
 })
 
 /**

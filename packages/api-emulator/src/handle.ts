@@ -12,18 +12,23 @@ type Routes = (request: Request) => Promise<Response | undefined>
 
 // The CDN's `/:uuid/*` matches nearly any path, so it goes last.
 const otherRoutes = [...uploadRoutes, ...telemetryRoutes, ...cdnRoutes]
-const rest = createRouter(restRoutes)
+const restRouter = createRouter(restRoutes)
 const others = createRouter(otherRoutes)
+const all = createRouter([...restRoutes, ...otherRoutes])
+
+/**
+ * Never `undefined`, or a caller that lets unhandled requests out would reach
+ * the real API.
+ */
+const rest: Routes = async (request) =>
+  (await restRouter(request)) ?? restNotImplemented(request)
 
 /**
  * The REST API by its host: `/files/` is a path an app's own backend may well
- * have, and `handle` sees that traffic too. Never `undefined` for that host, or
- * a caller that lets unhandled requests out would reach the real API.
+ * have, and `handle` sees that traffic too.
  */
 const byHost: Routes = async (request) =>
-  hostnameOf(request.url) === REST_HOST
-    ? ((await rest(request)) ?? restNotImplemented(request))
-    : others(request)
+  hostnameOf(request.url) === REST_HOST ? rest(request) : others(request)
 
 const answerWith = (routes: Routes) => (request: Request) => {
   const session = sessionOf(request)
@@ -39,9 +44,12 @@ const answerWith = (routes: Routes) => (request: Request) => {
 export const handle = answerWith(byHost)
 
 /**
- * `handle` for `./listen`, which answers every API on one origin of its own, so
- * the path alone has to do.
+ * `handle` for `./listen`, which answers every API on one origin of its own: by
+ * path, but a request with REST credentials is the REST API's, whatever its
+ * path.
  */
-export const handleOnAnyHost = answerWith(
-  createRouter([...restRoutes, ...otherRoutes])
+export const handleOnAnyHost = answerWith((request) =>
+  /^uploadcare\b/i.test(request.headers.get('authorization') ?? '')
+    ? rest(request)
+    : all(request)
 )

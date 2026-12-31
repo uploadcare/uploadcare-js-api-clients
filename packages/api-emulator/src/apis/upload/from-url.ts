@@ -37,7 +37,7 @@ export const fromUrlRoutes: Route[] = [
   route(
     'POST',
     '/from_url/',
-    protect(({ request }) => {
+    protect(({ request, publicKey }) => {
       const session = sessionOf(request)
       const params = new URL(request.url).searchParams
       const sourceUrl = params.get('source_url')
@@ -104,8 +104,9 @@ export const fromUrlRoutes: Route[] = [
       // puts the source in the index in the first place.
       const checkForDuplicates = truthy(params.get('check_URL_duplicates'))
       const saveForDuplicates = truthy(params.get('save_URL_duplicates'))
+      const source = `${publicKey} ${sourceUrl}`
       const duplicate = checkForDuplicates
-        ? session.fromUrlSources.get(sourceUrl)
+        ? session.fromUrlSources.get(source)
         : undefined
       if (duplicate) {
         const file = session.files.get(duplicate)
@@ -123,11 +124,11 @@ export const fromUrlRoutes: Route[] = [
               name,
               storedBy(params.get('store')),
               undefined,
-              labels
+              { ...labels, publicKey }
             ).uuid
           : undefined
 
-      if (saveForDuplicates && uuid) session.fromUrlSources.set(sourceUrl, uuid)
+      if (saveForDuplicates && uuid) session.fromUrlSources.set(source, uuid)
 
       const token = nextUuid(session)
       session.fromUrlJobs.set(token, { uuid, done: 0 })

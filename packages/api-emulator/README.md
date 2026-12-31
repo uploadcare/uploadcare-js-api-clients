@@ -52,12 +52,17 @@ fixed strings, with the method, path and error logged to the console.
 
 `handle(request)` returns `Response | undefined`. `undefined` means "not an
 endpoint this emulator implements," so the caller decides what happens next
-— this is the shape Playwright's `page.route` wants. It never means that for
-`api.uploadcare.com`: a path [the REST API](#the-rest-api) has but the emulator
-lacks is answered with a 501. `handle` needs a real
-WHATWG `Request`, not Playwright's own request object (its `.url` is a
-method, not a string, and it has no `.headers`/`.arrayBuffer()` of the web
-shape), so the route handler builds one first:
+— this is the shape Playwright's `page.route` wants.
+
+**`api.uploadcare.com` is always answered**, by [the REST API](#the-rest-api)
+here, or with a 501 for an endpoint it lacks. Before that API was emulated,
+`handle` answered `undefined` for it, so a caller that lets those requests out
+to the network could use the real REST API next to the emulator. To keep doing
+that, check the host before you call `handle`.
+
+`handle` needs a real WHATWG `Request`, not Playwright's own request object (its
+`.url` is a method, not a string, and it has no `.headers`/`.arrayBuffer()` of
+the web shape), so the route handler builds one first:
 
 ```ts
 import { handle } from '@uploadcare/api-emulator'
@@ -192,8 +197,8 @@ or copy it into the public directory with `npx msw init <publicDir>`. If it
 can't be registered, `reset()` rejects and nothing is left patched.
 
 Per-chunk upload progress needs `@mswjs/interceptors` 0.45.7 or a later 0.45.x
-(the peer range is `^0.45.7`); `msw` 3 depends on `^0.45.6`, so depend on
-`@mswjs/interceptors` directly to make sure your install resolves 0.45.7+.
+(the peer range is `^0.45.7`). Early `msw` 3 releases accept 0.45.6, so depend
+on `@mswjs/interceptors` directly to make sure your install has 0.45.7+.
 
 The interceptor has an XHR's whole body before it reports upload progress, so
 an upload aborted mid-progress still reaches the emulator and lands in
@@ -403,13 +408,21 @@ Webhooks, groups, conversion, add-ons, remote copy and project info aren't
 there yet. They answer `501`, with a `detail` naming the method and URL, and
 never reach the real API.
 
+A file belongs to the project whose key uploaded or copied it, and another
+project's key can't find it. The [demo files](#demo-project-files) are every
+project's. So is a file uploaded with a Bearer token and no known public key: a
+token doesn't name its project here.
+
 A request needs an `Authorization` header, `Uploadcare.Simple <public>:<secret>`
 or the signed `Uploadcare <public>:<signature>`, with a public key the emulator
-[knows](#what-stays-the-real-api). The secret and the signature aren't checked.
+[knows](#what-stays-the-real-api). There has to be a secret or a signature, but
+any will do.
 
 In `handle` and everything built on it, these routes answer on
 `api.uploadcare.com` only, so an app's own `/files/` is left alone. `./listen`
-has one origin for every API and goes by path: point `apiBaseURL` at it.
+has one origin for every API: point `apiBaseURL` at it. It goes by path, except
+that a request with an `Uploadcare` or `Uploadcare.Simple` header is always for
+the REST API, so an endpoint the emulator lacks answers `501` there too.
 
 ## The CDN
 
@@ -609,7 +622,9 @@ The package's own tests check every Upload API response against it: `call()`
 in `test/emulator.ts` runs `assertMatchesSpec` for each operation the spec
 describes, and a call that can't be checked passes an `offSpec` reason instead
 (a scenario's own body, a token error the spec doesn't document, or one of the
-gaps below).
+gaps below). For the REST API, `callRest()` checks the body of every success the
+same way, but only the status of an error: the document says next to nothing
+about those bodies. The contract tests below do.
 
 Three things the spec doesn't model, which the validator accommodates rather
 than "fixing" the emulator to match literally:
@@ -648,15 +663,18 @@ it against the emulator. The same assertions run against the real API on
 demand:
 
 ```bash
-CONTRACT_PUBLIC_KEY=<a project's public key> npm run test:contract
+CONTRACT_PUBLIC_KEY=<a project's public key> \
+REST_CLIENT_DEFAULT_PUBLIC_KEY=<rest-client's test project> \
+REST_CLIENT_DEFAULT_SECRET_KEY=<its secret key> \
+npm run test:contract
 ```
 
-`test:contract` sets `CONTRACT_BASE_URL` to `https://upload.uploadcare.com`.
-Run vitest on the file with `CONTRACT_BASE_URL` set yourself to point it
-anywhere else. A base URL without a key fails the run rather than skipping it.
-`test/rest/contract.test.ts` does the same for the REST API, and needs a
-project's `REST_CLIENT_DEFAULT_PUBLIC_KEY` and `REST_CLIENT_DEFAULT_SECRET_KEY`
-(rest-client's test project: it names two of its files).
+`test:contract` sets `CONTRACT_BASE_URL` to `https://upload.uploadcare.com`, and
+`REST_CONTRACT_BASE_URL` to `https://api.uploadcare.com` for the REST API's
+`test/rest/contract.test.ts`. Run vitest on a file with its variable set
+yourself to point it anywhere else. A base URL without its keys fails the run
+rather than skipping it. The REST tests name two files of rest-client's test
+project, so they need that one.
 Every request in both files only reads, or is refused before anything is
 stored, so a run leaves nothing behind in the project. In CI it's the `contract` workflow: it
 runs on every pull request that changes the emulator, upload-client,

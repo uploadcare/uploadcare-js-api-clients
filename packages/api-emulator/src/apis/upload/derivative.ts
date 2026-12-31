@@ -33,6 +33,8 @@ import {
   type Session,
   type StoredFile,
   fileInfo,
+  fileOf,
+  isVisibleTo,
   nextUuid,
   sessionOf,
   store
@@ -105,9 +107,13 @@ const resultOf = (body: Body, source?: StoredFile) => {
  * leaves the result unstored.
  */
 const startJob = (
-  validate: (request: Request, body: Body) => Response | undefined
+  validate: (
+    request: Request,
+    body: Body,
+    publicKey: string | null
+  ) => Response | undefined
 ) =>
-  protect(async ({ request }) => {
+  protect(async ({ request, publicKey }) => {
     const body = await jsonRecord(request)
     if (!body)
       return refuse(request, 400, 'invalid_request', 'Request body is invalid.')
@@ -126,7 +132,7 @@ const startJob = (
         '`aspect_ratio` must be two positive integers.'
       )
 
-    const refusal = validate(request, body)
+    const refusal = validate(request, body, publicKey)
     if (refusal) return refusal
 
     const session = sessionOf(request)
@@ -139,6 +145,7 @@ const startJob = (
       polls: 0,
       name: body.filename,
       isStored: body.store !== false,
+      publicKey,
       ...resultOf(body, source)
     })
     return Response.json({ type: 'job', job_id: jobId })
@@ -164,7 +171,8 @@ const frame = (session: Session, job: DerivativeJob) => {
     name: job.name,
     mimeType: job.mimeType,
     bytes: job.bytes,
-    isStored: job.isStored
+    isStored: job.isStored,
+    publicKey: job.publicKey
   })
   return { status: 'success', ...fileInfo(job.file), is_ready: job.polls > 3 }
 }
@@ -184,12 +192,12 @@ export const derivativeRoutes: Route[] = [
   route(
     'POST',
     '/derivative/image/edit/',
-    startJob((request, body) => {
+    startJob((request, body, publicKey) => {
       // [inferred] `source` is required, and must be a stored image
       // (`source_not_found`, `source_not_image`: codes the client names).
       if (typeof body.source !== 'string' || !body.source)
         return refuse(request, 400, 'invalid_request', '`source` is required.')
-      const source = sessionOf(request).files.get(body.source)
+      const source = fileOf(sessionOf(request), body.source, publicKey)
       if (!source)
         return refuse(
           request,
@@ -210,14 +218,14 @@ export const derivativeRoutes: Route[] = [
   route(
     'GET',
     '/derivative/status/',
-    protect(({ request }) => {
+    protect(({ request, publicKey }) => {
       const session = sessionOf(request)
       const jobId = new URL(request.url).searchParams.get('job_id')
       // [inferred] `job_id_required`, `job_not_found`: codes the client names.
       if (!jobId)
         return refuse(request, 400, 'job_id_required', 'job_id is required.')
       const job = session.derivativeJobs.get(jobId)
-      if (!job)
+      if (!job || !isVisibleTo(job, publicKey))
         return refuse(
           request,
           404,

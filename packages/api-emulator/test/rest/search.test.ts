@@ -90,6 +90,14 @@ it('finds by exact uuid, and by upload date to the microsecond', async () => {
   ])
 })
 
+it.each([
+  { phrase: { constructor: 'test' } },
+  { size: { constructor: 42 } },
+  { exact: { constructor: ['x'] } }
+])('ignores the inherited names in %j', async (body) => {
+  expect((await rest('POST', '/files/search/', { body })).status).toBe(400)
+})
+
 it('puts the file whose uuid the query is first', async () => {
   const other = await upload({ name: `${files.report}.jpg` })
   expect(
@@ -146,69 +154,6 @@ it('pages by limit and offset', async () => {
     new Set([...first.results, ...second.results].map(({ uuid }) => uuid)).size
   ).toBe(total)
   expect(await search(body)).toMatchObject({ per_page: 20 })
-})
-
-it.each<[object, string, unknown]>([
-  [
-    {},
-    '',
-    { non_field_errors: ['At least one search criterion must be specified.'] }
-  ],
-  [{ query: 'abc' }, '', { query: ['Must be at least 4 characters.'] }],
-  [
-    { phrase: { original_filename: 'abc' } },
-    '',
-    { phrase: { original_filename: ['Must be at least 4 characters.'] } }
-  ],
-  [
-    {
-      phrase: { original_filename: 'invoice' },
-      exact: { original_filename: ['invoice.pdf'] }
-    },
-    '',
-    {
-      non_field_errors: [
-        "Fields cannot appear in both phrase and exact: ['original_filename']."
-      ]
-    }
-  ],
-  [
-    { is_image: true, sort: ['size', '-size'] },
-    '',
-    { sort: ["Cannot use both directions for: ['size']."] }
-  ],
-  [
-    { is_image: true },
-    '?limit=100&offset=901',
-    { offset: ['offset + limit must be <= 1000.'] }
-  ],
-  ...['any', 'all', 'none'].map((name): [object, string, unknown] => [
-    { tags: { [name]: Array.from({ length: 51 }, () => 'cat') } },
-    '',
-    {
-      tags: { [name]: ['Ensure this field has no more than 50 elements.'] }
-    }
-  ])
-])('refuses %j %s', async (body, query, errors) => {
-  expect(await rest('POST', `/files/search/${query}`, { body })).toEqual({
-    status: 400,
-    body: errors
-  })
-})
-
-it.each([
-  { tags: { any: [] } },
-  { tags: { any: 'cat' } },
-  { size: {} },
-  { size: 5 },
-  { size: { gt: 'x' } },
-  { datetime_uploaded: { gt: 'yesterday' } },
-  { is_image: 'yes' },
-  { exact: { uuid: [] } },
-  { is_image: true, sort: ['nope'] },
-  { is_image: true, sort: ['size', 'score', '-size', '-score', 'size'] }
-])('refuses %j too', async (body) => {
-  expect((await rest('POST', '/files/search/', { body })).status).toBe(400)
 })
 
 it('indexes at once by default, and lags for the searches a test asks for', async () => {

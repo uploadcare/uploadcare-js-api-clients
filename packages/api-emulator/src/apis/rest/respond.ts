@@ -6,7 +6,7 @@ import {
   sanitize,
   type Session,
   sessionOf,
-  type StoredFile
+  type FileRecord
 } from '../../state/store.js'
 import { isKnownPublicKey } from '../upload/auth.js'
 
@@ -41,8 +41,8 @@ export const restNotImplemented = (request: Request) =>
 
 /**
  * The public key of an `Authorization` header, or why it is refused. The
- * sentences are the real API's. Neither the secret key nor the signature is
- * checked: the emulator has no secret to check them against.
+ * sentences are the real API's. Whether the secret key or the signature is
+ * right isn't checked: the emulator has no secret to check them against.
  */
 const authenticate = (
   request: Request,
@@ -56,10 +56,16 @@ const authenticate = (
     return { refusal: 'Authentication credentials were not provided.' }
   if (!credentials?.includes(':'))
     return { refusal: 'Incorrect authentication credentials.' }
-  const publicKey = credentials.slice(0, credentials.indexOf(':'))
-  return isKnownPublicKey(session, publicKey)
-    ? { publicKey }
-    : { refusal: `Public key ${publicKey} not found.` }
+  const [publicKey = '', ...secret] = credentials.split(':')
+  if (!isKnownPublicKey(session, publicKey))
+    return { refusal: `Public key ${publicKey} not found.` }
+  if (secret.join(':') === '')
+    return {
+      refusal: /^uploadcare\.simple/i.test(header)
+        ? 'Secret key not found.'
+        : 'Invalid signature. Please check your secret key.'
+    }
+  return { publicKey }
 }
 
 export type RestContext = RouteContext & {
@@ -105,7 +111,7 @@ export const recordOf = (session: Session, uuid: string, publicKey: string) => {
 /** {@link rest} for the file in the path: a 404 when there is none. */
 export const withFile = (
   handler: (
-    file: StoredFile,
+    file: FileRecord,
     context: RestContext
   ) => Response | Promise<Response>
 ) =>
@@ -116,7 +122,7 @@ export const withFile = (
   })
 
 /** `file` as every REST endpoint answers it. */
-export const restFile = (request: Request, file: StoredFile) => {
+export const restFile = (request: Request, file: FileRecord) => {
   const { origin, searchParams } = new URL(request.url)
   return {
     datetime_removed: file.datetimeRemoved,
@@ -137,7 +143,7 @@ export const restFile = (request: Request, file: StoredFile) => {
     metadata: file.metadata,
     tags: file.tags,
     ...(searchParams.get('include') === 'appdata'
-      ? { appdata: file.appdata }
+      ? { appdata: file.appdata ?? {} }
       : {})
   }
 }

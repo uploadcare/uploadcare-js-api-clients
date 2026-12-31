@@ -205,6 +205,19 @@ it('can stop holding the process open, for a caller with no teardown hook', asyn
   }
 })
 
+it('answers 501 for a REST endpoint it does not have, by its credentials', async () => {
+  const response = await fetch(`${server.origin}/webhooks/`, {
+    headers: {
+      accept: 'application/vnd.uploadcare-v0.7+json',
+      authorization: 'Uploadcare.Simple demopublickey:secret'
+    }
+  })
+  expect(response.status).toBe(501)
+  expect(await response.json()).toEqual({
+    detail: expect.stringContaining('does not implement GET')
+  })
+})
+
 it('answers 502 for a path no route handles, naming it only in the log', async () => {
   const logged = vi.spyOn(console, 'warn').mockImplementation(() => {})
   const response = await fetch(`${server.origin}/no-such-route/`)
