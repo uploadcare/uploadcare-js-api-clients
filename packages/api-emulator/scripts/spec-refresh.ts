@@ -1,6 +1,6 @@
 /**
- * Downloads a published OpenAPI document (the Upload API's by default) and writes it as the
- * committed snapshot the tests validate against. Needs network and a fresh
+ * Downloads a published OpenAPI document (the Upload API's by default) and writes
+ * it as the committed snapshot the tests validate against. Needs network and a fresh
  * URL, so it is never run as part of `npm test`, the build, or CI's
  * default path — only by hand.
  *

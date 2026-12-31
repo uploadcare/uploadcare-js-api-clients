@@ -1,6 +1,6 @@
 /**
- * Drift detector: downloads a published OpenAPI document (the Upload API's by default) and exits
- * non-zero if it differs from the committed snapshot, without writing anything.
+ * Drift detector: downloads a published OpenAPI document (the Upload API's by
+ * default) and exits non-zero if it differs from the committed snapshot, without writing anything.
  * Needs network and a fresh URL, so it is never run as part of `npm
  * test`, the build, or CI's default path — only by hand, when someone wants to
  * know whether the API moved.

@@ -17,10 +17,12 @@ export const formatWithOxfmt = (filePath: string): void => {
 }
 
 /** The vendored documents, `test/specs/<name>.json`. */
+const SPECS = ['upload-api', 'rest-api']
+
 export const specNameOf = (argv: string[]) => {
-  const name = argv[3] ?? 'upload-api'
-  if (name !== 'upload-api' && name !== 'rest-api')
-    throw new Error(`No such spec: ${name}. It is upload-api or rest-api.`)
+  const asked = argv[3] ?? 'upload-api'
+  const name = SPECS.find((spec) => spec === asked)
+  if (!name) throw new Error(`No such spec. It is one of ${SPECS.join(', ')}.`)
   return name
 }
 
@@ -57,8 +59,8 @@ const expiredMessage = (detail: string) =>
   `${SPEC_DOCS_PAGE} ("Download OpenAPI spec").`
 
 /**
- * Downloads an API's OpenAPI document and parses it. Used by both `spec:refresh` and `spec:check`, which differ only in what
- * they do with the result.
+ * Downloads an API's OpenAPI document and parses it. Used by both `spec:refresh`
+ * and `spec:check`, which differ only in what they do with the result.
  */
 export const fetchSpec = async (url: string): Promise<FetchedSpec> => {
   let response: Response
