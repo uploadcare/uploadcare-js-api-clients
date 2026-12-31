@@ -240,6 +240,13 @@ const verifyAuthToken = async (
   return undefined
 }
 
+/** Refuses a request, or lets it through. `field` reads its body and query. */
+type Gate = (
+  request: Request,
+  field: (name: string) => string | null,
+  paramName: string
+) => Response | undefined | Promise<Response | undefined>
+
 /**
  * A protected route's whole gate, in order:
  *
@@ -250,16 +257,15 @@ const verifyAuthToken = async (
  *    token, so either one arriving means something leaked.
  * 2. The public-key check.
  * 3. No token for a project with Signed Uploads on (the `signedUploads` preset):
- *    `SignatureRequiredError`.
+ *    `SignatureRequiredError`, or a 401 on the derivative endpoints, which take
+ *    nothing but a token.
  *
- * Unprotected routes (`/from_url/status/`, the part `PUT`, CDN, telemetry)
- * never get here, so they ignore `Authorization` the way the Upload API does.
+ * The other routes ({@link identify}'s, `/from_url/status/`, CDN, telemetry) never
+ * get here, so they ignore `Authorization` the way the Upload API does. The part
+ * `PUT` doesn't get here either, but drops the connection when it has one (see
+ * `multipart.ts`).
  */
-const authorize = async (
-  request: Request,
-  field: (name: string) => string | null,
-  paramName: string
-) => {
+const authorize: Gate = async (request, field, paramName) => {
   const authorization = request.headers.get('authorization')
   if (authorization) {
     // A constant message: naming the offending parameter would echo a
@@ -293,19 +299,29 @@ const authorize = async (
   if (refusal) return refusal
 
   const { signedUploads } = session
-  if (signedUploads === true || signedUploads.has(publicKey ?? ''))
+  if (signedUploads === true || signedUploads.has(publicKey ?? '')) {
+    if (new URL(request.url).pathname.startsWith('/derivative/'))
+      return apiError(
+        request,
+        ...invalid('Authorization must be `Bearer <token>`')
+      )
     return apiError(
       request,
       400,
       '`signature` is required.',
       'SignatureRequiredError'
     )
+  }
   return undefined
 }
 
+type KeyedHandler = (
+  context: RouteContext & { publicKey: string | null }
+) => ReturnType<RouteHandler>
+
 /**
- * Puts the Upload API's gate in front of `handler`, which then gets the
- * request's public key too (`null` when a Bearer token stood in for it).
+ * Puts `gate` in front of a handler, which then gets the request's public key
+ * too (`null` when a Bearer token stood in for it).
  *
  * `paramName` is both where the key is read from and the name a missing or
  * invalid one is reported under: `UPLOADCARE_PUB_KEY` for `/base/` and the
@@ -313,17 +329,26 @@ const authorize = async (
  * is read from the body first (a form, or the derivative endpoints' JSON; see
  * `bodyFields`), then the query string.
  */
-export const protect =
-  (
-    handler: (
-      context: RouteContext & { publicKey: string | null }
-    ) => ReturnType<RouteHandler>,
-    paramName = 'pub_key'
-  ): RouteHandler =>
+const behind =
+  (gate: Gate) =>
+  (handler: KeyedHandler, paramName = 'pub_key'): RouteHandler =>
   async (context) => {
     const body = await bodyFields(context.request)
     const query = new URL(context.request.url).searchParams
     const field = (name: string) => body.get(name) ?? query.get(name)
-    const rejection = await authorize(context.request, field, paramName)
+    const rejection = await gate(context.request, field, paramName)
     return rejection ?? handler({ ...context, publicKey: field(paramName) })
   }
+
+/** For the signed endpoints: the ones with a scope path in the docs' table. */
+export const protect = behind(authorize)
+
+/**
+ * For the endpoints that only take a public key: `/info/`, `/group/info/`,
+ * `/multipart/complete/` and `/derivative/status/`. The docs' table of scopes
+ * (https://uploadcare.com/docs/api/upload/authentication/#jwt-scope) doesn't
+ * have them, so a token changes nothing, and Signed Uploads don't ask for one.
+ */
+export const identify = behind((request, field, paramName) =>
+  requirePublicKey(request, sessionOf(request), field(paramName), paramName)
+)

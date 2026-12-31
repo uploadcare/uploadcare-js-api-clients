@@ -19,9 +19,10 @@ export type PresetArgs = {
   throttle: { match: ScenarioMatch; times?: number; retryAfter?: number }
   /**
    * Signed Uploads on: a protected request with no Bearer token is refused
-   * `SignatureRequiredError` (after the public-key check). For every project in
-   * the session, or for `publicKey`'s alone, which it adds to the session's
-   * projects. Mint tokens with `mintAuthToken`.
+   * `SignatureRequiredError`, a derivative POST `AccessTokenInvalidError` (after
+   * the public-key check). For every project in the session, or for `publicKey`'s
+   * alone, which it adds to the session's projects. Mint tokens with
+   * `mintAuthToken`.
    */
   signedUploads: { publicKey?: string } | undefined
   /**

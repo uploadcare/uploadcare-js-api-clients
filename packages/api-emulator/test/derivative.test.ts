@@ -484,7 +484,9 @@ it('runs a signed-uploads project end to end on a Bearer token', async () => {
   resetSession().use('signedUploads')
   const authorization = `Bearer ${await mintAuthToken()}`
   expect(await jsonError(await generate())).toMatchObject({
-    error_code: 'SignatureRequiredError'
+    status_code: 401,
+    content: 'Invalid token. Reason: Authorization must be `Bearer <token>`',
+    error_code: 'AccessTokenInvalidError'
   })
 
   const started = await post(

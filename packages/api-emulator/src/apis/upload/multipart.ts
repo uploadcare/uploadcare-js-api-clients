@@ -1,7 +1,7 @@
 import { bodyFields, storedBy } from '../../core/body.js'
 import { apiError, dropConnection } from '../../core/responses.js'
 import { route, type Route } from '../../core/router.js'
-import { protect } from './auth.js'
+import { identify, protect } from './auth.js'
 import {
   fileInfo,
   nextUuid,
@@ -147,7 +147,7 @@ export const multipartRoutes: Route[] = [
   route(
     'POST',
     '/multipart/complete/',
-    protect(async ({ request }) => {
+    identify(async ({ request }) => {
       const session = sessionOf(request)
       const fields = await bodyFields(request)
 

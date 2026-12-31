@@ -340,13 +340,16 @@ Only one of their rules has been checked against production: the `success`
 status frame's shape, against a frame the real API sent (recorded verbatim in
 ai-image-editor's `uploadcareApiClient.schemas.dev.test.ts`). Its one known
 difference: production sent `dpi: null`, the emulator reports `[72, 72]`.
-Every other rule below is inferred from the client: the routes, the request
-fields and which are required, the status walk, every `error_code`, and the
-auth gate (which the client's own `errorCodes.ts` says production doesn't
-apply to `derivative/*`). A test that passes against those proves the client
-and the emulator agree, not that either matches production.
-`src/apis/upload/derivative.ts` tags each rule `[production]` or
-`[inferred]`. In short:
+The auth gate follows the
+[docs](https://uploadcare.com/docs/api/upload/authentication/#jwt-ai): the POSTs
+are signed, polling the status isn't. One difference: a real project asks for a
+token on the POSTs by default ("Signed AI image generation"), the emulator only
+under the `signedUploads` preset. Every other rule below is inferred from the
+client: the routes, the request fields and which are required, the status walk,
+and every `error_code`. A test that passes against those proves the client and
+the emulator agree, not that either matches production.
+`src/apis/upload/derivative.ts` tags what comes from production or the client
+`[production]` or `[inferred]`. In short:
 
 - Both POSTs take a JSON body with `pub_key` (the query string works too),
   `prompt`, `filename`, `aspect_ratio` (`[w, h]`, positive integers; required
@@ -480,7 +483,7 @@ union; `PresetArgs` types each one's args.
 | Preset                | Args                                       | What it does                                                                                                                                                                                                                  |
 | --------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `throttle`            | `{ match, times = 1, retryAfter = 1 }`     | The next `times` requests `match` covers answer `429 RequestThrottledError` with `retry-after: retryAfter`, before any credential is checked.                                                                                 |
-| `signedUploads`       | `{ publicKey? }`                           | Signed Uploads on: a protected request with no Bearer token gets `400 SignatureRequiredError`, after the public-key check. Mint tokens with `mintAuthToken()`.                                                                |
+| `signedUploads`       | `{ publicKey? }`                           | Signed Uploads on: a protected request with no Bearer token gets `400 SignatureRequiredError` (a derivative POST `401 AccessTokenInvalidError`), after the public-key check. Mint tokens with `mintAuthToken()`.              |
 | `unknownProgress`     | none                                       | `/from_url/` jobs report `total: 'unknown'` while in progress, as for a source that sends no `Content-Length`.                                                                                                               |
 | `hostNotFound`        | `{ sourceUrl? }`                           | `POST /from_url/` refuses the source at once with `Host does not exist.`, instead of the poll-time failure an unreachable host gets. Every source without `sourceUrl`.                                                        |
 | `storedFile`          | `{ uuid, publicKey? }`                     | The stock image, stored under `uuid`, as if uploaded before the test.                                                                                                                                                         |
@@ -532,9 +535,16 @@ otherwise 401 `AccessTokenInvalidError`/`AccessTokenExpiredError`;
 `uc.restrictions.scope` items must start with `/` (401) and match the request
 path, exactly or as a `/*` prefix (403 `ScopeForbiddenError`);
 `uc.restrictions.limits.operations` is counted per token, per session (403
-`OperationsLimitExceededError`). Unprotected routes (`/from_url/status/`, the
-part `PUT`, CDN, telemetry) ignore the header. Verification uses WebCrypto,
-which is why the package needs Node 20+.
+`OperationsLimitExceededError`). Verification uses WebCrypto, which is why the
+package needs Node 20+.
+
+The protected routes are the ones with a scope path in the
+[docs](https://uploadcare.com/docs/api/upload/authentication/#jwt-scope):
+`/base/`, `/multipart/start/`, `/from_url/`, `/group/` and the derivative POSTs.
+Every other route answers without a token under the `signedUploads` preset too,
+and ignores the header, except for the part `PUT` of a multipart upload, which
+drops the connection when it gets one. `/info/`, `/group/info/`,
+`/multipart/complete/` and `/derivative/status/` still need a public key.
 
 ## The spec is the authority
 
