@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { resetSession } from '../../src/index.js'
+import { sessionOf } from '../../src/state/store.js'
 import { call, callRest, rest, upload, uploadFile } from '../emulator.js'
 
 /** `offSpec` for the first value of a key. */
@@ -51,6 +52,40 @@ it('keeps at most 50 metadata keys, and still replaces one of them', async () =>
   ).toHaveLength(50)
 })
 
+const FROM_URL = {
+  pub_key: 'demopublickey',
+  source_url: 'https://ucarecdn.com/a.jpg',
+  check_URL_duplicates: '1',
+  save_URL_duplicates: '1'
+}
+const fromUrl = async ({
+  query = new URLSearchParams(),
+  body
+}: {
+  query?: URLSearchParams
+  body?: URLSearchParams
+}) =>
+  call(`https://upload.uploadcare.com/from_url/?${query}`, {
+    method: 'POST',
+    body: body ?? null
+  })
+
+const startMultipart = async (fields: [string, string][]) => {
+  const body = new FormData()
+  for (const [name, value] of [
+    ['UPLOADCARE_PUB_KEY', 'demopublickey'],
+    ['filename', 'a.bin'],
+    ['size', '10000000'],
+    ['content_type', 'image/jpeg'],
+    ...fields
+  ] as const)
+    body.append(name, value)
+  return call('https://upload.uploadcare.com/multipart/start/', {
+    method: 'POST',
+    body
+  })
+}
+
 const warningOf = (warnings: string[]) =>
   `199 Miscellaneous warning: ${warnings.map((each) => `File's metadata key ${each}`).join('; ')}`
 
@@ -83,32 +118,31 @@ describe('metadata of an upload or a copy that can not be kept', () => {
     expect((await rest('GET', `/files/${file}/metadata/`)).body).toEqual(kept)
   })
 
-  it.each(['/from_url/', '/multipart/start/'])(
-    'is skipped by %s, a duplicate URL included',
-    async (endpoint) => {
+  it('is skipped by /multipart/start/, with a warning', async () => {
+    const response = await startMultipart([['metadata[empty]', '']])
+    expect(response.headers.get('warning')).toBe(
+      warningOf(['`empty` has been skipped due to empty value'])
+    )
+  })
+
+  it.each(['query', 'body'])(
+    'is skipped by /from_url/, a duplicate URL included, when it is in the %s',
+    async (place) => {
       const fields = new URLSearchParams({
-        pub_key: 'demopublickey',
-        UPLOADCARE_PUB_KEY: 'demopublickey',
-        source_url: 'https://ucarecdn.com/a.jpg',
-        check_URL_duplicates: '1',
-        save_URL_duplicates: '1',
-        filename: 'a.bin',
-        size: '10000000',
-        content_type: 'image/jpeg',
+        ...FROM_URL,
         'metadata[empty]': ''
       })
-      const body = new FormData()
-      for (const [name, value] of fields) body.set(name, value)
+      const types: unknown[] = []
       for (let times = 0; times < 2; times += 1) {
-        const response = await call(
-          `https://upload.uploadcare.com${endpoint}?${fields}`,
-          { method: 'POST', body }
+        const response = await fromUrl(
+          place === 'query' ? { query: fields } : { body: fields }
         )
-        expect([response.status, response.headers.get('warning')]).toEqual([
-          200,
+        expect(response.headers.get('warning')).toBe(
           warningOf(['`empty` has been skipped due to empty value'])
-        ])
+        )
+        types.push(((await response.json()) as { type: string }).type)
       }
+      expect(types).toEqual(['token', 'file_info'])
     }
   )
 
@@ -131,20 +165,69 @@ describe('metadata of an upload or a copy that can not be kept', () => {
     )
   })
 
+  const TWICE: [string, string][] = [
+    ['metadata[key]', 'one'],
+    ['metadata[key]', 'two']
+  ]
+  const DUPLICATE =
+    "199 Miscellaneous warning: Some values of file's metadata key `key` have been skipped due to key duplicates"
+
   it('keeps the last value of a key that is there twice', async () => {
     const body = new FormData()
     body.set('UPLOADCARE_PUB_KEY', 'demopublickey')
     body.set('file', new Blob(['x']), 'a')
-    for (const value of ['one', 'two']) body.append('metadata[key]', value)
+    for (const [name, value] of TWICE) body.append(name, value)
     const response = await call('https://upload.uploadcare.com/base/', {
       method: 'POST',
       body
     })
     const { file } = (await response.json()) as { file: string }
-    expect(response.headers.get('warning')).toBe(
-      "199 Miscellaneous warning: Some values of file's metadata key `key` have been skipped due to key duplicates"
-    )
+    expect(response.headers.get('warning')).toBe(DUPLICATE)
     expect((await rest('GET', `/files/${file}/metadata/key/`)).body).toBe('two')
+  })
+
+  it('keeps the last value in /multipart/start/ and /from_url/, too', async () => {
+    const session = resetSession()
+    const { multipart } = sessionOf(new Request('https://x.test'))
+    const start = await startMultipart(TWICE)
+    const { uuid } = (await start.json()) as { uuid: string }
+    expect(start.headers.get('warning')).toBe(DUPLICATE)
+    expect(multipart.get(uuid)?.metadata).toEqual({ key: 'two' })
+
+    const query = new URLSearchParams(FROM_URL)
+    const body = new URLSearchParams(TWICE)
+    const answer = await fromUrl({ query, body })
+    expect(answer.headers.get('warning')).toBe(DUPLICATE)
+    expect([...session.files.values()].at(-1)?.metadata).toEqual({ key: 'two' })
+  })
+})
+
+const labels = (value: string) => ({
+  [`metadata[${value}]`]: 'x',
+  tags: value
+})
+
+describe('where /from_url/ finds metadata and tags', () => {
+  const stored = async (request: Parameters<typeof fromUrl>[0]) => {
+    const session = resetSession()
+    expect((await fromUrl(request)).status).toBe(200)
+    const file = [...session.files.values()].at(-1)
+    return [file?.metadata, file?.tags]
+  }
+
+  it('is the query of a request without a body', async () => {
+    const query = new URLSearchParams({ ...FROM_URL, ...labels('query') })
+    expect(await stored({ query })).toEqual([{ query: 'x' }, ['query']])
+  })
+
+  it('is the body alone when it has any field', async () => {
+    const query = new URLSearchParams({ ...FROM_URL, ...labels('query') })
+    expect(
+      await stored({ query, body: new URLSearchParams(labels('body')) })
+    ).toEqual([{ body: 'x' }, ['body']])
+    expect(
+      await stored({ query, body: new URLSearchParams({ store: '1' }) })
+    ).toEqual([{}, []])
   })
 })
 

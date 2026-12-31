@@ -4,17 +4,21 @@ import { normalizeTags, tagProblem, tooManyTags } from '../../state/tags.js'
 
 /**
  * The `metadata[<key>]` and `tags` (comma-separated) fields of an upload, with
- * the headers of its answer, or the answer that refuses the tags.
+ * the headers of its answer, or the answer that refuses the tags. They come from
+ * `form`, the request's body, or from the query if that has no text field at all.
  */
 export const labelsOf = (
   request: Request,
-  fields: Iterable<[string, FormDataEntryValue]>
+  form: Iterable<[string, FormDataEntryValue]>
 ) => {
+  const texts = [...form].filter(
+    (entry): entry is [string, string] => typeof entry[1] === 'string'
+  )
+  const fields = texts.length > 0 ? texts : new URL(request.url).searchParams
   const given = new Map<string, string>()
   const repeated = new Set<string>()
   let tags: string[] = []
   for (const [name, value] of fields) {
-    if (typeof value !== 'string') continue
     const key = /^metadata\[(.+)\]$/.exec(name)?.[1]
     if (key !== undefined) {
       if (given.has(key)) repeated.add(key)

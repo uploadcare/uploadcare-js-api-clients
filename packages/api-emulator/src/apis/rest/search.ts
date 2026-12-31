@@ -414,7 +414,8 @@ const searchFiles = async ({ request, session, publicKey }: RestContext) => {
     refuse('fuzziness', ['Must be a valid boolean.'])
   const order = parseSort(body)
 
-  // A uuid as the only criterion is looked up, not searched for.
+  // A uuid as the only criterion is looked up, not searched for, so it doesn't
+  // use up a `searchLag` turn. Past the first result it's a search like any other.
   const asked = typeof body.query === 'string' ? body.query.trim() : ''
   const isAlone = UUID.test(asked) && conditions.length === 1 && offset === 0
   const named = isAlone && fileOf(session, asked.toLowerCase(), publicKey)
@@ -444,6 +445,7 @@ const searchFiles = async ({ request, session, publicKey }: RestContext) => {
     const current = fileOf(session, uuid, publicKey)
     return current ? [{ ...restFile(request, current), highlight }] : []
   })
+  // Only of this page, like in the API: nobody checks the others.
   const total = matches.length - (page.length - results.length)
   return restJson({
     next:

@@ -579,6 +579,13 @@ describe('pages', () => {
       'total',
       'totals'
     ])
+    // With both, only `to` counts.
+    const to = new URL(second.body.previous).searchParams.get('to') ?? ''
+    const both = await request(
+      'GET',
+      `/files/?limit=1&from=nonsense&to=${encodeURIComponent(to)}`
+    )
+    expect(both.body.results[0].uuid === first.body.results[0].uuid).toBe(true)
     // `from` alone starts at the same file, and so does the first file's date.
     const from = first.body.results[0].datetime_uploaded
     const alone = await request(
@@ -655,16 +662,17 @@ describe('pages', () => {
 })
 
 it('finds a file by a part of any word of its name, or by its uuid alone', async () => {
-  if (!isReal) {
+  // Only a part of the first name is marked, so it is not the one to take.
+  for (const name of isReal ? [] : ['summerParty.txt', 'holiday.txt']) {
     const body = new FormData()
     body.set('UPLOADCARE_PUB_KEY', 'demopublickey')
-    body.set('file', new Blob(['x']), 'holiday.txt')
+    body.set('file', new Blob(['x']), name)
     await answer('https://upload.uploadcare.com/base/', {
       method: 'POST',
       body
     })
   }
-  const word = /(?<![a-z])[a-z]{6,15}(?![a-z])/i
+  const word = /(?<![A-Za-z])(?:[a-z]{6,15}|[A-Z]{6,15})(?![A-Za-z])/
   const { body: list } = await request('GET', '/files/?limit=1000')
   const file = list.results.find((each: { original_filename: string }) =>
     word.test(each.original_filename)

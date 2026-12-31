@@ -64,7 +64,8 @@ export type PresetArgs = {
    * The search index lags: the next `times` (1) searches the API accepts see
    * the files, tags and metadata as they are now, not as they are by then. A
    * file deleted in the meantime is left out of its page, which can be short or
-   * empty while `next` is set.
+   * empty while `next` is set, and off `total` on that page alone. A search for
+   * nothing but a uuid finds its file anyway, and doesn't count as one of them.
    */
   searchLag: { times?: number } | undefined
 }

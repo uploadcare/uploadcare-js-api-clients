@@ -111,10 +111,20 @@ it('answers the one file whose uuid the query is, even while the index lags', as
     next: null,
     results: [{ uuid, highlight: {} }]
   })
+  // That took none of the searches the index lags for.
+  expect(
+    (await search({ is_image: true })).results.map((file) => file.uuid)
+  ).not.toContain(uuid)
   // With another criterion it is a query like any other, best match first.
-  await search({ is_image: true })
   const { results } = await search({ query: uuid, is_image: true })
   expect(results[0]?.uuid).toBe(uuid)
+})
+
+it('searches for a uuid past the first result', async () => {
+  const uuid = await upload()
+  const named = await upload({ name: `${uuid}.jpg` })
+  const { total, results } = await search({ query: uuid }, '?offset=1')
+  expect([total, results.map((file) => file.uuid)]).toEqual([2, [named]])
 })
 
 it('splits a name at its case and digits, too', async () => {
@@ -218,6 +228,27 @@ it('leaves a deleted file out while the index lags, so a page can be empty', asy
   })
   expect(await search(body, '?limit=1')).toMatchObject({
     total: 2,
+    results: [{ uuid: second }]
+  })
+})
+
+it('takes a deleted file off the total of its own page only', async () => {
+  const session = resetSession()
+  const first = await upload({ fields: { tags: 'x' } })
+  const second = await upload({ fields: { tags: 'x' } })
+  session.use('searchLag', { times: 2 })
+  await rest('DELETE', `/files/${first}/storage/`)
+  const body = { tags: { any: ['x'] }, ...BY_DATE }
+
+  // Nothing says that there is another page.
+  expect(await search(body, '?limit=1')).toMatchObject({
+    total: 1,
+    next: null,
+    results: []
+  })
+  expect(await search(body, '?limit=1&offset=1')).toMatchObject({
+    total: 2,
+    next: null,
     results: [{ uuid: second }]
   })
 })

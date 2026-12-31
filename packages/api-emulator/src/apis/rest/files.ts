@@ -111,11 +111,12 @@ const listFiles = ({ request, session, publicKey }: RestContext) => {
   if (typeof isRemoved === 'string') return restError(400, isRemoved)
   const isStored = filterOf(query, 'stored', '')
   if (typeof isStored === 'string') return restError(400, isStored)
-  const from = query.get('from')
+  // With both, `to` counts, and nobody looks at `from`.
   const to = query.get('to')
-  for (const bound of [from, to])
-    if (bound !== null && Number.isNaN(microsecondsOf(bound)))
-      return restError(400, `'${bound}' is not valid iso8601 datetime.`)
+  const from = to === null ? query.get('from') : null
+  const bound = to ?? from
+  if (bound !== null && Number.isNaN(microsecondsOf(bound)))
+    return restError(400, `'${bound}' is not valid iso8601 datetime.`)
 
   const mine = (files: Map<string, FileRecord>) =>
     [...files.values()].filter((file) => isVisibleTo(file, publicKey))
@@ -131,9 +132,9 @@ const listFiles = ({ request, session, publicKey }: RestContext) => {
         (descending ? -1 : 1)
     )
 
-  /** How far `file` comes after `bound`, in the order asked for. */
-  const distance = (file: FileRecord, bound: string) =>
-    (microsecondsOf(file.datetimeUploaded) - microsecondsOf(bound)) *
+  /** How far `file` comes after `position`, in the order asked for. */
+  const distance = (file: FileRecord, position: string) =>
+    (microsecondsOf(file.datetimeUploaded) - microsecondsOf(position)) *
     (descending ? -1 : 1)
   // A page starts after `from`, or ends before `to`: neither counts the file at
   // the bound in.

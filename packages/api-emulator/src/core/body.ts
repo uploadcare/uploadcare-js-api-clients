@@ -15,6 +15,20 @@ export const jsonRecord = async (request: Request) => {
 }
 
 /**
+ * Every text field of a form body, a repeated one included; none for any other
+ * body. Read from a _clone_, like {@link bodyFields}.
+ */
+export const formFields = async (request: Request) => {
+  const form = await request
+    .clone()
+    .formData()
+    .catch(() => new FormData())
+  return [...form].filter(
+    (entry): entry is [string, string] => typeof entry[1] === 'string'
+  )
+}
+
+/**
  * A request body's string fields, read from a _clone_ — the handler still needs
  * to read the real body itself afterwards, and a `Request`'s body can only be
  * consumed once. A form's first value of each field, or a JSON object's

@@ -1,4 +1,4 @@
-import { storedBy } from '../../core/body.js'
+import { formFields, storedBy } from '../../core/body.js'
 import { apiError } from '../../core/responses.js'
 import { route, type Route } from '../../core/router.js'
 import { protect } from './auth.js'
@@ -37,9 +37,14 @@ export const fromUrlRoutes: Route[] = [
   route(
     'POST',
     '/from_url/',
-    protect(({ request, publicKey }) => {
+    protect(async ({ request, publicKey }) => {
       const session = sessionOf(request)
-      const params = new URL(request.url).searchParams
+      const form = await formFields(request)
+      // `get` answers the first one, so the body goes before the query.
+      const params = new URLSearchParams([
+        ...form,
+        ...new URL(request.url).searchParams
+      ])
       const sourceUrl = params.get('source_url')
       if (!sourceUrl)
         // schema: sourceURLRequiredError
@@ -92,7 +97,7 @@ export const fromUrlRoutes: Route[] = [
           'URLHostPrivateIPForbiddenError'
         )
 
-      const labelled = labelsOf(request, params)
+      const labelled = labelsOf(request, form)
       if (labelled instanceof Response) return labelled
       const { labels, headers } = labelled
 

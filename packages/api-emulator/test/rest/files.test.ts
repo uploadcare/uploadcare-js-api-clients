@@ -327,6 +327,9 @@ it('starts a page after from, and ends it before to', async () => {
   expect(
     await list({ to: at, limit: '1', ordering: '-datetime_uploaded' })
   ).toEqual([uuids[2]])
+  // With both, only `to` counts, whatever `from` is.
+  for (const from of [at, 'nonsense'])
+    expect(await list({ from, to: at, limit: '1' })).toEqual([uuids[0]])
 })
 
 it('filters the list by stored and removed, and counts what it can hold', async () => {

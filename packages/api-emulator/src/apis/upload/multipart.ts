@@ -1,4 +1,4 @@
-import { bodyFields, storedBy } from '../../core/body.js'
+import { bodyFields, formFields, storedBy } from '../../core/body.js'
 import { apiError, dropConnection } from '../../core/responses.js'
 import { route, type Route } from '../../core/router.js'
 import { protect } from './auth.js'
@@ -124,7 +124,7 @@ export const multipartRoutes: Route[] = [
           'RequestParamRequiredError'
         )
 
-      const labelled = labelsOf(request, fields)
+      const labelled = labelsOf(request, await formFields(request))
       if (labelled instanceof Response) return labelled
 
       const uuid = nextUuid(session)
