@@ -39,8 +39,8 @@ const typesDir = resolve(__dirname, 'dist/types')
  * Node's ESM resolution wants a file extension on every relative import, in
  * declarations too: without one, `moduleResolution: nodenext` can't follow it
  * and the types turn into `any`. Bundling the declarations isn't an option
- * here, because it breaks the `declare module` blocks that extend the chains
- * in `fluent`.
+ * here: it drops base types of the chains in `fluent`, and gives `tiny` a
+ * `ModifiersChain` of its own that doesn't fit the one of the main entry.
  */
 const addExtensions = (filePath, content) => {
   const dir = resolve(__dirname, 'src', relative(typesDir, dirname(filePath)))
