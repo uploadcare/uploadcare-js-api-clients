@@ -259,9 +259,10 @@ type Gate = (
  * 3. No token for a project with Signed Uploads on (the `signedUploads` preset):
  *    `SignatureRequiredError`.
  *
- * The other routes ({@link identify}'s, `/from_url/status/`, the part `PUT`, CDN,
- * telemetry) never get here, so they ignore `Authorization` the way the Upload
- * API does.
+ * The other routes ({@link identify}'s, `/from_url/status/`, CDN, telemetry) never
+ * get here, so they ignore `Authorization` the way the Upload API does. The part
+ * `PUT` doesn't get here either, but drops the connection when it has one (see
+ * `multipart.ts`).
  */
 const authorize: Gate = async (request, field, paramName) => {
   const authorization = request.headers.get('authorization')

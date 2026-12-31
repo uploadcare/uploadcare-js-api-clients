@@ -340,13 +340,16 @@ Only one of their rules has been checked against production: the `success`
 status frame's shape, against a frame the real API sent (recorded verbatim in
 ai-image-editor's `uploadcareApiClient.schemas.dev.test.ts`). Its one known
 difference: production sent `dpi: null`, the emulator reports `[72, 72]`.
-Every other rule below is inferred from the client: the routes, the request
-fields and which are required, the status walk, every `error_code`, and the
-auth gate (which the client's own `errorCodes.ts` says production doesn't
-apply to `derivative/*`). A test that passes against those proves the client
-and the emulator agree, not that either matches production.
-`src/apis/upload/derivative.ts` tags each rule `[production]` or
-`[inferred]`. In short:
+The auth gate follows the
+[docs](https://uploadcare.com/docs/api/upload/authentication/#jwt-ai): the POSTs
+are signed, polling the status isn't. One difference: a real project asks for a
+token on the POSTs by default ("Signed AI image generation"), the emulator only
+under the `signedUploads` preset. Every other rule below is inferred from the
+client: the routes, the request fields and which are required, the status walk,
+and every `error_code`. A test that passes against those proves the client and
+the emulator agree, not that either matches production.
+`src/apis/upload/derivative.ts` tags what comes from production or the client
+`[production]` or `[inferred]`. In short:
 
 - Both POSTs take a JSON body with `pub_key` (the query string works too),
   `prompt`, `filename`, `aspect_ratio` (`[w, h]`, positive integers; required
@@ -538,9 +541,10 @@ package needs Node 20+.
 The protected routes are the ones with a scope path in the
 [docs](https://uploadcare.com/docs/api/upload/authentication/#jwt-scope):
 `/base/`, `/multipart/start/`, `/from_url/`, `/group/` and the derivative POSTs.
-Every other route ignores the header, and answers without a token under the
-`signedUploads` preset too. `/info/`, `/group/info/`, `/multipart/complete/` and
-`/derivative/status/` still need a public key.
+Every other route answers without a token under the `signedUploads` preset too,
+and ignores the header, except for the part `PUT` of a multipart upload, which
+drops the connection when it gets one. `/info/`, `/group/info/`,
+`/multipart/complete/` and `/derivative/status/` still need a public key.
 
 ## The spec is the authority
 

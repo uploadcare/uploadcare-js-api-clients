@@ -98,11 +98,11 @@ const resultOf = (body: Body, source?: StoredFile) => {
  * What generate and edit share: the body, the fields both require, and the job
  * they start. `validate` is the kind-specific rest, a refusal or nothing.
  *
- * [inferred] Both are gated like every other protected route: public key, Bearer
- * token, the `signedUploads` and `throttle` presets. The client's
- * `errorCodes.ts` says `derivative/*` "does not check the token today", so
- * production may accept what this refuses. [inferred] `store: false` leaves the
- * result unstored.
+ * Both are gated like every other protected route: public key, Bearer token, the
+ * `signedUploads` and `throttle` presets. By the docs
+ * (https://uploadcare.com/docs/api/upload/authentication/#jwt-ai) they are
+ * signed, and need a token by default; here only under `signedUploads`.
+ * [inferred] `store: false` leaves the result unstored.
  */
 const startJob = (
   validate: (request: Request, body: Body) => Response | undefined
