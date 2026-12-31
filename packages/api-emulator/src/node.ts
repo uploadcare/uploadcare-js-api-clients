@@ -76,12 +76,20 @@ export const setupEmulator = (options: EmulatorOptions = {}): NodeEmulator => {
         )
       )
     })
-    for (const interceptor of interceptors) interceptor.apply()
-    const useOldConnections = freshConnections(passesThrough)
-    return () => {
-      useOldConnections()
+    let useOldConnections: (() => void) | undefined
+    const undo = () => {
+      useOldConnections?.()
       for (const interceptor of interceptors) interceptor.dispose()
     }
+    try {
+      for (const interceptor of interceptors) interceptor.apply()
+      useOldConnections = freshConnections(passesThrough)
+    } catch (error) {
+      // Another emulator or interceptor is there already: leave it alone.
+      undo()
+      throw error
+    }
+    return undo
   }
 
   let stopping: (() => void) | undefined
