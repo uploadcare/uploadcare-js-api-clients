@@ -38,6 +38,7 @@ export type SearchFilesPhrase = {
 }
 
 /** Tag filters. Tags are lowercased and whitespace-stripped server-side. */
+/** Each list takes at most 50 tags, the API rejects a longer one. */
 export type SearchFilesTags = {
   /** Has at least one of these tags. */
   any?: Tags
