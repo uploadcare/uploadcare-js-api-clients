@@ -7,6 +7,10 @@ export type ListOfFilesOrdering = 'datetime_uploaded' | '-datetime_uploaded'
 
 export type ListOfFilesOptions = {
   from?: Date
+  /** Where a page ends: in its `previous` link, for `Paginator`. */
+  to?: Date
+  /** From the links too: tells files uploaded at the same time apart. */
+  offset?: number
   removed?: boolean
   stored?: boolean
   limit?: number
@@ -36,6 +40,8 @@ export async function listOfFiles(
       path: '/files/',
       query: {
         from: options.from,
+        to: options.to,
+        offset: options.offset,
         removed: options.removed,
         stored: options.stored,
         limit: options.limit,

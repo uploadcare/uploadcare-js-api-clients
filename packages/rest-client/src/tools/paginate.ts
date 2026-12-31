@@ -4,10 +4,18 @@ import { PaginatedList } from '../types/PaginatedList'
 function constructPageOptions<Options>(pageUrl: string, options: Options) {
   const url = new URL(pageUrl)
   const searchParams = Object.fromEntries(url.searchParams)
-  const pageOptions: Options = {
-    ...options,
-    ...searchParams
+  // A link with a cursor says all about where its page is, so the position the
+  // first page was asked for doesn't count any more.
+  const hasCursor = url.searchParams.has('from') || url.searchParams.has('to')
+  // Deleted, not set to `undefined`: a list may pass on every key it finds.
+  const rest = { ...options } as Options &
+    Partial<Record<'from' | 'to' | 'offset', unknown>>
+  if (hasCursor) {
+    delete rest.from
+    delete rest.to
+    delete rest.offset
   }
+  const pageOptions: Options = { ...rest, ...searchParams }
   return pageOptions
 }
 
