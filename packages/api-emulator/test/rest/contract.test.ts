@@ -662,8 +662,11 @@ describe('pages', () => {
 })
 
 it('finds a file by a part of any word of its name, or by its uuid alone', async () => {
-  // Only a part of the first name is marked, so it is not the one to take.
-  for (const name of isReal ? [] : ['summerParty.txt', 'holiday.txt']) {
+  // The regular expression sees only a part of the word that is marked in the
+  // first two, so they are not the ones to take.
+  for (const name of isReal
+    ? []
+    : ['summerParty.txt', 'éevening.txt', 'holiday.txt']) {
     const body = new FormData()
     body.set('UPLOADCARE_PUB_KEY', 'demopublickey')
     body.set('file', new Blob(['x']), name)
@@ -672,7 +675,7 @@ it('finds a file by a part of any word of its name, or by its uuid alone', async
       body
     })
   }
-  const word = /(?<![A-Za-z])(?:[a-z]{6,15}|[A-Z]{6,15})(?![A-Za-z])/
+  const word = /(?<!\p{L})(?:[a-z]{6,15}|[A-Z]{6,15})(?!\p{L})/u
   const { body: list } = await request('GET', '/files/?limit=1000')
   const file = list.results.find((each: { original_filename: string }) =>
     word.test(each.original_filename)

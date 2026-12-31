@@ -202,6 +202,33 @@ describe('metadata of an upload or a copy that can not be kept', () => {
   })
 })
 
+const startWithJson = (tags: string) =>
+  call('https://upload.uploadcare.com/multipart/start/', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      UPLOADCARE_PUB_KEY: 'demopublickey',
+      filename: 'a.bin',
+      size: '10000000',
+      content_type: 'image/jpeg',
+      'metadata[hello]': 'yes',
+      tags
+    })
+  })
+
+it('keeps the labels of a JSON /multipart/start/, too', async () => {
+  resetSession()
+  const { multipart } = sessionOf(new Request('https://x.test'))
+  const { uuid } = (await (await startWithJson('cat')).json()) as {
+    uuid: string
+  }
+  expect(multipart.get(uuid)).toMatchObject({
+    metadata: { hello: 'yes' },
+    tags: ['cat']
+  })
+  expect((await startWithJson('cat,,dog')).status).toBe(400)
+})
+
 const labels = (value: string) => ({
   [`metadata[${value}]`]: 'x',
   tags: value

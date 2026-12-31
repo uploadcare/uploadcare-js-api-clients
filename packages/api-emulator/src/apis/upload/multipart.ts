@@ -124,7 +124,9 @@ export const multipartRoutes: Route[] = [
           'RequestParamRequiredError'
         )
 
-      const labelled = labelsOf(request, await formFields(request))
+      // `fields` has only the first value of a repeated one, but also a JSON body.
+      const form = await formFields(request)
+      const labelled = labelsOf(request, form.length > 0 ? form : fields)
       if (labelled instanceof Response) return labelled
 
       const uuid = nextUuid(session)

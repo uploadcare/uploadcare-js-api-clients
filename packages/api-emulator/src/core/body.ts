@@ -29,6 +29,13 @@ export const formFields = async (request: Request) => {
 }
 
 /**
+ * The parameters of a route that reads its form body before its query, given
+ * `form`, the body's {@link formFields}: `get` answers the first one.
+ */
+export const bodyThenQuery = (request: Request, form: [string, string][]) =>
+  new URLSearchParams([...form, ...new URL(request.url).searchParams])
+
+/**
  * A request body's string fields, read from a _clone_ — the handler still needs
  * to read the real body itself afterwards, and a `Request`'s body can only be
  * consumed once. A form's first value of each field, or a JSON object's

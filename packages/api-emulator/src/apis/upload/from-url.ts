@@ -1,4 +1,4 @@
-import { formFields, storedBy } from '../../core/body.js'
+import { bodyThenQuery, formFields, storedBy } from '../../core/body.js'
 import { apiError } from '../../core/responses.js'
 import { route, type Route } from '../../core/router.js'
 import { protect } from './auth.js'
@@ -40,11 +40,7 @@ export const fromUrlRoutes: Route[] = [
     protect(async ({ request, publicKey }) => {
       const session = sessionOf(request)
       const form = await formFields(request)
-      // `get` answers the first one, so the body goes before the query.
-      const params = new URLSearchParams([
-        ...form,
-        ...new URL(request.url).searchParams
-      ])
+      const params = bodyThenQuery(request, form)
       const sourceUrl = params.get('source_url')
       if (!sourceUrl)
         // schema: sourceURLRequiredError

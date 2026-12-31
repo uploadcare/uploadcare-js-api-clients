@@ -3,7 +3,7 @@
  * `session.on()` scenarios and/or session settings, for a case a test can't
  * reach through the real API's own inputs.
  */
-import { isRecord } from './core/body.js'
+import { bodyThenQuery, formFields, isRecord } from './core/body.js'
 import { apiError } from './core/responses.js'
 import type { ScenarioHandler, ScenarioMatch } from './core/scenarios.js'
 import type { EmulatorSession } from './session.js'
@@ -65,7 +65,8 @@ export type PresetArgs = {
    * the files, tags and metadata as they are now, not as they are by then. A
    * file deleted in the meantime is left out of its page, which can be short or
    * empty while `next` is set, and off `total` on that page alone. A search for
-   * nothing but a uuid finds its file anyway, and doesn't count as one of them.
+   * nothing but a uuid finds its file anyway at offset 0, and doesn't count as
+   * one of them then.
    */
   searchLag: { times?: number } | undefined
 }
@@ -144,8 +145,9 @@ const hostNotFound = (
   handle: EmulatorSession,
   { sourceUrl }: NonNullable<PresetArgs['hostNotFound']> = {}
 ) => {
-  handle.on('POST /from_url/', ({ request }) => {
-    const source = queryOf(request, 'source_url')
+  handle.on('POST /from_url/', async ({ request }) => {
+    const params = bodyThenQuery(request, await formFields(request))
+    const source = params.get('source_url')
     if (!source || (sourceUrl !== undefined && source !== sourceUrl))
       return undefined
     // schema: hostnameNotFoundError
