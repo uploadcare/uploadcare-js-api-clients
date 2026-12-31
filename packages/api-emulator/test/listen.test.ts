@@ -205,15 +205,39 @@ it('can stop holding the process open, for a caller with no teardown hook', asyn
   }
 })
 
-it.each([
-  { authorization: 'Uploadcare.Simple demopublickey:secret' },
-  { accept: 'application/vnd.uploadcare-v0.7+json' }
-])('answers 501 for a REST endpoint it lacks, known by %j', async (headers) => {
-  const response = await fetch(`${server.origin}/webhooks/`, { headers })
-  expect(response.status).toBe(501)
-  expect(await response.json()).toEqual({
-    detail: expect.stringContaining('does not implement GET')
+it.each<[string, Record<string, string>]>([
+  ['/webhooks/', { accept: 'application/json' }],
+  ['/groups/', { accept: '*/*' }],
+  ['/convert/document/', {}],
+  ['/new/', { authorization: 'Uploadcare.Simple demopublickey:secret' }],
+  ['/new/', { accept: 'Application/Vnd.Uploadcare-v0.7+json' }]
+])(
+  'answers 501 for %s, a REST endpoint it lacks, with %j',
+  async (path, headers) => {
+    const response = await fetch(`${server.origin}${path}`, { headers })
+    expect(response.status).toBe(501)
+    expect(await response.json()).toEqual({
+      detail: expect.stringContaining('does not implement GET')
+    })
+  }
+)
+
+it('keeps the paths of the other APIs, whatever the headers', async () => {
+  const headers = {
+    accept: 'application/vnd.uploadcare-v0.7+json',
+    authorization: 'Uploadcare.Simple demopublickey:secret'
+  }
+  const file = await fetch(`${server.origin}/${DEMO_IMAGE_UUID}/`, { headers })
+  expect([file.status, file.headers.get('content-type')]).toEqual([
+    200,
+    'image/jpeg'
+  ])
+  const upload = await fetch(`${server.origin}/base/`, {
+    method: 'POST',
+    headers: { accept: headers.accept },
+    body: fileUploadBody()
   })
+  expect(await upload.json()).toHaveProperty('file')
 })
 
 it('answers 502 for a path no route handles, naming it only in the log', async () => {

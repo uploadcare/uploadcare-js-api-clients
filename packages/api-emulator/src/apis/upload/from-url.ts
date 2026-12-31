@@ -92,6 +92,9 @@ export const fromUrlRoutes: Route[] = [
           'URLHostPrivateIPForbiddenError'
         )
 
+      const labels = labelsOf(request, params)
+      if (labels instanceof Response) return labels
+
       // The client's `fileName` option overrides the name the URL would
       // otherwise imply.
       const name = params.get('filename') ?? nameFromUrl(sourceUrl)
@@ -112,9 +115,6 @@ export const fromUrlRoutes: Route[] = [
         const file = session.files.get(duplicate)
         if (file) return Response.json({ type: 'file_info', ...fileInfo(file) })
       }
-
-      const labels = labelsOf(request, params)
-      if (labels instanceof Response) return labels
 
       const host = hostOf(sourceUrl)
       const uuid =

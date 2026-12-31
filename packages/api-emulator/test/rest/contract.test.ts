@@ -475,6 +475,7 @@ it('answers JSON for any version, but not one it no longer has', async () => {
   const statuses: Record<string, number> = {}
   for (const accept of [
     'application/json',
+    'Application/Vnd.Uploadcare-v0.7+JSON',
     '*/*',
     'text/html',
     'application/vnd.uploadcare-v0.1+json',
@@ -485,6 +486,7 @@ it('answers JSON for any version, but not one it no longer has', async () => {
     ).status
   expect(statuses).toEqual({
     'application/json': 200,
+    'Application/Vnd.Uploadcare-v0.7+JSON': 200,
     '*/*': 200,
     'text/html': 406,
     'application/vnd.uploadcare-v0.1+json': 400,

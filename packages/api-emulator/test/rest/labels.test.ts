@@ -1,6 +1,6 @@
 import { beforeEach, expect, it } from 'vitest'
 import { resetSession } from '../../src/index.js'
-import { rest, upload, uploadFile } from '../emulator.js'
+import { call, rest, upload, uploadFile } from '../emulator.js'
 
 let path: string
 beforeEach(async () => {
@@ -57,6 +57,28 @@ it('takes 50 metadata keys with an upload or a copy, and refuses 51', async () =
   }
   expect(await statuses(50)).toEqual([200, 201])
   expect(await statuses(51)).toEqual([400, 400])
+})
+
+it('refuses 51 metadata keys for a URL that was uploaded before, too', async () => {
+  const session = resetSession()
+  const query = new URLSearchParams({
+    pub_key: 'demopublickey',
+    source_url: 'https://ucarecdn.com/a.jpg',
+    check_URL_duplicates: '1',
+    save_URL_duplicates: '1'
+  })
+  const statusOf = async () =>
+    (
+      await call(`https://upload.uploadcare.com/from_url/?${query}`, {
+        method: 'POST'
+      })
+    ).status
+  expect(await statusOf()).toBe(200)
+  const before = session.files.size
+  for (let index = 0; index < 51; index += 1)
+    query.set(`metadata[k${index}]`, 'one')
+  expect(await statusOf()).toBe(400)
+  expect(session.files.size).toBe(before)
 })
 
 it('keeps a key that JavaScript objects have a meaning for', async () => {

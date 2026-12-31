@@ -43,15 +43,21 @@ const answerWith = (routes: Routes) => (request: Request) => {
  */
 export const handle = answerWith(byHost)
 
-/** Known by what every REST request has to send, whatever its path. */
-const isRest = ({ headers }: Request) =>
+/** The first segment of every path the REST API has. */
+const REST_PATH = /^\/(?:addons|convert|files|groups|project|webhooks)\//
+
+/** By the path, or by what a REST request sends. */
+const isRest = ({ headers, url }: Request) =>
+  REST_PATH.test(new URL(url).pathname) ||
   /^uploadcare\b/i.test(headers.get('authorization') ?? '') ||
-  Boolean(headers.get('accept')?.includes('application/vnd.uploadcare-'))
+  /application\/vnd\.uploadcare-/i.test(headers.get('accept') ?? '')
 
 /**
  * `handle` for `./listen`, which answers every API on one origin of its own: by
- * path, but for a request that says it is the REST API's.
+ * path. What no route has is the REST API's to refuse, if it is meant for it.
  */
-export const handleOnAnyHost = answerWith((request) =>
-  isRest(request) ? rest(request) : all(request)
+export const handleOnAnyHost = answerWith(
+  async (request) =>
+    (await all(request)) ??
+    (isRest(request) ? restNotImplemented(request) : undefined)
 )

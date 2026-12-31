@@ -133,11 +133,14 @@ export const groupRoutes: Route[] = [
           )
         members.push(parsed)
       }
-      const isKnown = ({ uuid }: GroupMember) =>
-        fileOf(session, uuid, publicKey) !== undefined ||
-        groupOf(session, uuid, publicKey) !== undefined
-
-      if (!members.every(isKnown))
+      const found = members.map(
+        ({ uuid }) =>
+          fileOf(session, uuid, publicKey) ?? groupOf(session, uuid, publicKey)
+      )
+      // A token without a known key sees every project's files, so the group
+      // belongs to the one its private files are from: there can't be two.
+      const owners = new Set(found.flatMap((member) => member?.publicKey ?? []))
+      if (found.includes(undefined) || owners.size > 1)
         // schema: groupFilesNotFoundError
         return apiError(
           request,
@@ -147,7 +150,8 @@ export const groupRoutes: Route[] = [
         )
 
       const id = `${nextUuid(session)}~${members.length}`
-      session.groups.set(id, { publicKey, members })
+      const [owner = null] = owners
+      session.groups.set(id, { publicKey: publicKey ?? owner, members })
       return Response.json(groupEnvelope(session, id, members))
     })
   ),

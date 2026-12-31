@@ -430,7 +430,8 @@ never reach the real API.
 A file or group belongs to the project whose key made it, and another project's
 key can't find it. The [demo files](#demo-project-files) are every
 project's. So is a file uploaded with a Bearer token and no known public key: a
-token doesn't name its project here.
+token doesn't name its project here. A group made that way belongs to the project
+its files are from, and can't mix those of two.
 
 A request needs an `Authorization` header, `Uploadcare.Simple <public>:<secret>`
 or the signed `Uploadcare <public>:<signature>`, with a public key the emulator
@@ -439,9 +440,9 @@ any will do.
 
 In `handle` and everything built on it, these routes answer on
 `api.uploadcare.com` only, so an app's own `/files/` is left alone. `./listen`
-has one origin for every API: point `apiBaseURL` at it. It goes by path, except
-that a request with REST credentials, or with the REST API's `Accept` header, is
-always for the REST API: an endpoint the emulator lacks answers `501` there too.
+has one origin for every API and goes by path: point `apiBaseURL` at it. A path
+no API has here answers `501` too if it is the REST API's (`/webhooks/`,
+`/groups/`, …), or if the request has REST credentials or its `Accept` header.
 
 ## The CDN
 

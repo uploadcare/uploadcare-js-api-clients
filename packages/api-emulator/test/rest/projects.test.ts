@@ -171,6 +171,41 @@ it('keeps a group in its project, and out of the groups of another', async () =>
   expect(await group(OWNER, String(id))).toMatchObject({ files_count: 1 })
 })
 
+it('takes the project of a token group from its files', async () => {
+  const headers = { authorization: `Bearer ${await mintAuthToken()}` }
+  const group = async (...members: string[]) =>
+    send(
+      '/group/',
+      Object.fromEntries(members.map((uuid, at) => [`files[${at}]`, uuid])),
+      headers
+    )
+  const visibleTo = async (id: unknown) => {
+    const answers = [OTHER, OWNER].map((key) =>
+      get(`/group/info/?pub_key=${key}&group_id=${String(id)}`)
+    )
+    return (await Promise.all(answers)).map(({ error }) => error === undefined)
+  }
+  await send('/base/', { UPLOADCARE_PUB_KEY: OWNER })
+  const mine = newest()
+  await send('/base/', { UPLOADCARE_PUB_KEY: OTHER })
+  const theirs = newest()
+
+  const owned = await group(DEMO_IMAGE_UUID, mine)
+  expect(await visibleTo(owned.id)).toEqual([false, true])
+  expect(await visibleTo((await group(String(owned.id))).id)).toEqual([
+    false,
+    true
+  ])
+  expect(await visibleTo((await group(DEMO_IMAGE_UUID)).id)).toEqual([
+    true,
+    true
+  ])
+  for (const others of [mine, String(owned.id)])
+    expect(await group(theirs, others)).toMatchObject({
+      error: { error_code: 'GroupFilesNotFoundError' }
+    })
+})
+
 it('shares the demo files with every project', async () => {
   expect(await statusesOf(DEMO_IMAGE_UUID)).toEqual([200, 200])
 })

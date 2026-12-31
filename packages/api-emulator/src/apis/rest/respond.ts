@@ -15,8 +15,9 @@ export const REST_HOST = 'api.uploadcare.com'
 /** The version the emulator speaks. */
 const MEDIA_TYPE = 'application/vnd.uploadcare-v0.7+json'
 /** Any version there ever was, or none in particular. */
-const ACCEPTED = /application\/(vnd\.uploadcare-v0\.[1-7]\+json|json|\*)|\*\/\*/
-const OLD_VERSION = /uploadcare-v0\.[1-6]\+json/
+const ACCEPTED =
+  /application\/(vnd\.uploadcare-v0\.[1-7]\+json|json|\*)|\*\/\*/i
+const OLD_VERSION = /uploadcare-v0\.[1-6]\+json/i
 
 export const restJson = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { 'content-type': MEDIA_TYPE } })
@@ -94,7 +95,7 @@ export const rest =
     const auth = authenticate(request, session)
     if ('refusal' in auth) return restError(401, auth.refusal)
     // The real API still answers some of these, in their own shapes.
-    if (OLD_VERSION.test(accept) && !accept.includes(MEDIA_TYPE))
+    if (OLD_VERSION.test(accept) && !accept.toLowerCase().includes(MEDIA_TYPE))
       return restError(
         400,
         '@uploadcare/api-emulator has version 0.7 of the REST API only.'
