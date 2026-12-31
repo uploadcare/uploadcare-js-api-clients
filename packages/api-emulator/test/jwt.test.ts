@@ -241,6 +241,34 @@ describe('what `limits.operations` counts', () => {
     await expectSpent(enough)
   })
 
+  it('none for a direct upload over 100 MB in all, or with two files in one field', async () => {
+    const session = resetSession()
+    const before = session.files.size
+    const limited = limitedTo(2)
+    const half = new Blob([new Uint8Array(50 * 1024 ** 2)])
+    const large = form({})
+    large.set('file', half, 'a')
+    large.set('file2', new Blob([half, 'x']), 'b')
+    const repeated = form({})
+    repeated.append('file', new Blob(['1']), 'a')
+    repeated.append('file', new Blob(['2']), 'b')
+
+    const answers = [
+      await send(limited, 'POST', '/base/', large),
+      await send(limited, 'POST', '/base/', repeated)
+    ]
+    expect(answers.map(({ status }) => status)).toEqual([413, 400])
+    expect(await answers[0]?.text()).toBe(
+      'The size of the request is too large.'
+    )
+    expect(session.files.size).toBe(before)
+
+    // Both operations are left, and 100 MB is no more than the limit.
+    large.set('file2', half, 'b')
+    expect((await send(limited, 'POST', '/base/', large)).status).toBe(200)
+    await expectSpent(limited)
+  })
+
   it('none for a file that could not be read', async () => {
     const limited = limitedTo(1)
     vi.spyOn(Blob.prototype, 'arrayBuffer').mockRejectedValueOnce(
