@@ -28,6 +28,31 @@ it('hands back a new id for every upload', async () => {
   expect(first.file).not.toEqual(second.file)
 })
 
+it('keeps every file of a request, and answers each under its field', async () => {
+  const session = resetSession()
+  const before = session.files.size
+  const body = new FormData()
+  body.set('UPLOADCARE_PUB_KEY', 'demopublickey')
+  body.set('photo', new File(['1'], 'one.txt', { type: 'text/plain' }))
+  body.set('file2', new File(['22'], 'two.txt', { type: 'text/plain' }))
+  const response = await call('https://upload.uploadcare.com/base/', {
+    method: 'POST',
+    body
+  })
+
+  const uuids = (await response.json()) as Record<string, string>
+  expect(Object.keys(uuids)).toEqual(['photo', 'file2'])
+  expect(session.files.size).toBe(before + 2)
+  expect(session.files.get(uuids.photo ?? '')).toMatchObject({
+    name: 'one.txt',
+    size: 1
+  })
+  expect(session.files.get(uuids.file2 ?? '')).toMatchObject({
+    name: 'two.txt',
+    size: 2
+  })
+})
+
 it('describes the file that was actually uploaded', async () => {
   const { file } = await upload('holiday.jpg', JPEG_1X1)
   const response = await call(

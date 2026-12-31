@@ -151,6 +151,25 @@ export const mintAuthToken = async ({
   return `${signed}.${base64url(new Uint8Array(signature))}`
 }
 
+const MAX_OPERATIONS = 100_000
+
+const isStrings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string')
+
+/** Why no token may have this scope, if so. */
+const scopeProblem = (items: string[]) => {
+  if (items.length === 0) return 'can not be empty'
+  if (items.length > 16) return 'can not contain more than 16 items'
+  if (items.includes('')) return 'can not contain empty items'
+  if (items.some((item) => item.length > 64))
+    return 'can not contain items longer than 64 symbols'
+  if (items.some((item) => !item.startsWith('/')))
+    return 'items must start with `/`'
+  if (items.some((item) => item.replace(/\/\*$/, '').includes('*')))
+    return 'supports `*` only as the last symbol of an item, after a `/`'
+  return undefined
+}
+
 type Claims = {
   exp?: unknown
   uc?: { restrictions?: { scope?: unknown; limits?: { operations?: unknown } } }
@@ -158,8 +177,8 @@ type Claims = {
 
 /**
  * The Upload API's Bearer-token rules, as far as an emulator can go: signature,
- * expiry, scope and the operation allowance. Checked for real — HS256 keyed
- * with `sha256(SIGNED_UPLOADS_SECRET_KEY)`, as `generateAuthToken` mints them —
+ * expiry and scope ({@link spendOperations} has the limit). Checked for real —
+ * HS256 keyed with `sha256(SIGNED_UPLOADS_SECRET_KEY)`, as `generateAuthToken` mints them —
  * rather than recognising canned token strings, so `upload-client`'s
  * `authToken.test.ts` says the same thing against the emulator and against
  * production. The header's `alg` must be `HS256`. WebCrypto, not `node:crypto`,
@@ -167,14 +186,12 @@ type Claims = {
  *
  * `path` is the request path with a trailing slash (`/base/`), which is what
  * `uc.restrictions.scope` items match: exactly, or as a prefix when they end in
- * `/*`. A scope item not starting with `/` (a bare `*`, say) makes the whole
- * token invalid rather than simply matching nothing, as the API does.
- * Operations are counted per token, per session.
+ * `/*`. An item that can't be one (a bare `*`, say) makes the whole token invalid
+ * rather than simply matching nothing, as the API does.
  */
 const verifyAuthToken = async (
   token: string,
-  path: string,
-  session: Session
+  path: string
 ): Promise<Rejection | undefined> => {
   const [header, payload, signature, extra] = token.split('.')
   if (!header || !payload || !signature || extra !== undefined)
@@ -191,7 +208,7 @@ const verifyAuthToken = async (
     return invalid('unreadable or not a JWT')
   }
 
-  if (protectedHeader.alg !== 'HS256') return invalid('`alg` must be HS256')
+  if (protectedHeader.alg !== 'HS256') return invalid('alg must be `HS256`')
 
   const signed = utf8(`${header}.${payload}`)
   const key = await signingKey('verify')
@@ -205,38 +222,97 @@ const verifyAuthToken = async (
   )
     return invalid('signature does not match')
 
-  if (typeof claims.exp !== 'number') return invalid('`exp` is required')
+  if (typeof claims.exp !== 'number') return invalid('exp is required')
   if (claims.exp + CLOCK_LEEWAY_SECONDS < Date.now() / 1000)
     return [401, 'Expired token.', 'AccessTokenExpiredError']
 
-  const { scope, limits } = claims.uc?.restrictions ?? {}
-  if (Array.isArray(scope)) {
-    const items = scope.map(String)
-    if (items.some((item) => !item.startsWith('/')))
-      return invalid('uc.restrictions.scope items must start with `/`')
-    const inScope = items.some((item) =>
+  // `null` is as good as nothing for both.
+  const scope = claims.uc?.restrictions?.scope ?? undefined
+  if (scope !== undefined && !isStrings(scope))
+    return invalid('uc.restrictions.scope must be a list of strings')
+  const operations = claims.uc?.restrictions?.limits?.operations ?? undefined
+  if (
+    operations !== undefined &&
+    !(
+      Number.isInteger(operations) &&
+      1 <= Number(operations) &&
+      Number(operations) <= MAX_OPERATIONS
+    )
+  )
+    return invalid(
+      `uc.restrictions.limits.operations must be an integer between 1 and ${MAX_OPERATIONS}`
+    )
+  if (scope !== undefined) {
+    const problem = scopeProblem(scope)
+    if (problem !== undefined)
+      return invalid(`uc.restrictions.scope ${problem}`)
+    const inScope = scope.some((item) =>
       item.endsWith('/*') ? path.startsWith(item.slice(0, -1)) : item === path
     )
     if (!inScope)
       return [
         403,
-        '`uc.restrictions.scope` does not allow this endpoint.',
+        `\`uc.restrictions.scope\` does not allow \`${path}\`.`,
         'ScopeForbiddenError'
       ]
   }
 
-  const operations = limits?.operations
-  if (typeof operations === 'number') {
-    const spent = (session.tokenOperations.get(token) ?? 0) + 1
-    session.tokenOperations.set(token, spent)
-    if (spent > operations)
-      return [
+  return undefined
+}
+
+/** The token of `Authorization: Bearer <token>`. */
+const bearerToken = (request: Request) =>
+  /^bearer +(\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1]
+
+/**
+ * The endpoints that refuse a spent token before they look at the request. The
+ * derivative POSTs check their body first, and `/group/` is free.
+ */
+const REFUSE_SPENT_FIRST = ['/base/', '/multipart/start/', '/from_url/']
+
+/** The request's token and its limit, if it has one. */
+const limitedToken = (request: Request) => {
+  const token = bearerToken(request)
+  if (!token) return undefined
+  const claims = (decodeSegment(token.split('.')[1] ?? '') ?? {}) as Claims
+  const limit = claims.uc?.restrictions?.limits?.operations
+  return typeof limit === 'number' ? { token, limit } : undefined
+}
+
+/** The refusal, if the request's token has fewer than `count` operations left. */
+const refuseSpent = (request: Request, count: number) => {
+  const limited = limitedToken(request)
+  if (!limited) return undefined
+  const spent = sessionOf(request).tokenOperations.get(limited.token) ?? 0
+  return spent + count > limited.limit
+    ? apiError(
+        request,
         403,
         'The operation limit of the token is exhausted.',
         'OperationsLimitExceededError'
-      ]
-  }
+      )
+    : undefined
+}
 
+/**
+ * Takes `count` operations off the limit of the request's Bearer token, or
+ * answers the refusal when they are more than it has left. For a route behind
+ * {@link protect} to call once nothing else can refuse the request: a refused one
+ * costs nothing.
+ *
+ * The routes that call it are the ones with a price in the table at
+ * https://uploadcare.com/docs/api/upload/authentication/#jwt-scope. The rest are
+ * free: `/group/` by that table, `/info/`, `/group/info/`,
+ * `/multipart/complete/` and `/derivative/status/` for not being in it.
+ */
+export const spendOperations = (request: Request, count = 1) => {
+  const limited = limitedToken(request)
+  if (!limited) return undefined
+  const refusal = refuseSpent(request, count)
+  if (refusal) return refusal
+  const { tokenOperations } = sessionOf(request)
+  const spent = tokenOperations.get(limited.token) ?? 0
+  tokenOperations.set(limited.token, spent + count)
   return undefined
 }
 
@@ -252,8 +328,10 @@ const verifyAuthToken = async (
  * 3. No token for a project with Signed Uploads on (the `signedUploads` preset):
  *    `SignatureRequiredError`.
  *
- * Unprotected routes (`/from_url/status/`, the part `PUT`, CDN, telemetry)
- * never get here, so they ignore `Authorization` the way the Upload API does.
+ * Unprotected routes (`/from_url/status/`, CDN, telemetry) never get here, so
+ * they ignore `Authorization` the way the Upload API does. The part `PUT` doesn't
+ * get here either, but drops the connection when it has one (see
+ * `multipart.ts`).
  */
 const authorize = async (
   request: Request,
@@ -271,20 +349,19 @@ const authorize = async (
         'Do not use `signature` or `expire` together with a Bearer token.',
         'AccessTokenInvalidError'
       )
-    if (!authorization.startsWith('Bearer '))
+    const token = bearerToken(request)
+    if (!token)
       return apiError(
         request,
-        401,
-        'Invalid Authorization header format.',
-        'AccessTokenInvalidError'
+        ...invalid('Authorization must be `Bearer <token>`')
       )
     const { pathname } = new URL(request.url)
-    const rejection = await verifyAuthToken(
-      authorization.slice('Bearer '.length),
-      pathname.endsWith('/') ? pathname : `${pathname}/`,
-      sessionOf(request)
-    )
-    return rejection && apiError(request, ...rejection)
+    const path = pathname.endsWith('/') ? pathname : `${pathname}/`
+    const rejection = await verifyAuthToken(token, path)
+    if (rejection) return apiError(request, ...rejection)
+    return REFUSE_SPENT_FIRST.includes(path)
+      ? refuseSpent(request, 1)
+      : undefined
   }
 
   const session = sessionOf(request)

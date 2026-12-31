@@ -321,7 +321,7 @@ session holds every upload's bytes twice.
 
 ## What's implemented today
 
-The Upload API's `POST /base/` (single-file upload), `GET /info/` (file
+The Upload API's `POST /base/` (one or more files), `GET /info/` (file
 metadata), `POST /from_url/` / `GET /from_url/status/`, `POST /group/` /
 `GET /group/info/`, and multipart upload (`POST /multipart/start/`, the part
 `PUT`, `POST /multipart/complete/`) all exist today, and so does the CDN. A
@@ -524,17 +524,33 @@ error, and Bearer-token verification below.
 ### Bearer tokens
 
 A protected request with an `Authorization` header is checked by its token
-instead of its public key (`protect` in `src/apis/upload/auth.ts`), with the
-Upload API's rules: a non-`Bearer` header is a 401; `signature`/`expire`
-alongside a token is a 403; the token must be a JWT signed with
+(`protect` in `src/apis/upload/auth.ts`), with the Upload API's rules: a
+non-`Bearer` header is a 401; the token must be a JWT signed with
 `SIGNED_UPLOADS_SECRET_KEY` and carry a numeric `exp` (30s clock leeway),
 otherwise 401 `AccessTokenInvalidError`/`AccessTokenExpiredError`;
-`uc.restrictions.scope` items must start with `/` (401) and match the request
-path, exactly or as a `/*` prefix (403 `ScopeForbiddenError`);
-`uc.restrictions.limits.operations` is counted per token, per session (403
-`OperationsLimitExceededError`). Unprotected routes (`/from_url/status/`, the
-part `PUT`, CDN, telemetry) ignore the header. Verification uses WebCrypto,
-which is why the package needs Node 20+.
+`uc.restrictions.scope` has 1 to 16 items of up to 64 characters that start with
+`/` (401), and one of them matches the request path, exactly or as a `/*` prefix
+(403 `ScopeForbiddenError`);
+`uc.restrictions.limits.operations`, an integer from 1 to 100000 (401), is
+counted per token, per session (403
+`OperationsLimitExceededError`), by the
+[docs' table](https://uploadcare.com/docs/api/upload/authentication/#jwt-scope):
+one for every file kept from a `/base/` upload, one for a `/multipart/start/`,
+`/from_url/` or derivative POST, none for anything else or for a request that is
+refused. Unprotected routes (`/from_url/status/`, CDN, telemetry) ignore the
+header, except for the part `PUT` of a multipart upload, which drops the
+connection when it gets one. Verification uses WebCrypto, which is why the
+package needs Node 20+.
+
+Where the emulator differs on purpose, so a test can tell what a client sent:
+
+- A token is checked whenever one is sent. The API ignores it, valid or not,
+  while Signed Uploads are off for the project.
+- `signature` or `expire` next to a token is a 403. On the upload endpoints the
+  API checks the signature and ignores the token.
+- A valid token stands in for the public key. The API always needs the key.
+- `iat`, a lifetime of 24 hours at most and any other claim under `uc` aren't
+  checked. The API refuses a token that breaks these rules.
 
 ## The spec is the authority
 
@@ -570,10 +586,11 @@ gaps below).
 Three things the spec doesn't model, which the validator accommodates rather
 than "fixing" the emulator to match literally:
 
-- The `/base/` success schema describes a `{ "<filename>": "<uuid>" }` map,
-  because that's the real API's shape; the emulator answers `{ "file": "<uuid>" }`,
-  which is what upload-client reads. **This divergence is not caught, and not
-  waived either** — the spec's `baseUploadSuccessful` declares no `required`
+- The `/base/` success schema describes a `{ "<filename>": "<uuid>" }` map. The
+  [docs](https://uploadcare.com/docs/api/upload/upload/base-upload/) name each
+  file by its form field, and so does the emulator: `{ "file": "<uuid>" }` is
+  what upload-client sends and reads. **The schema doesn't catch the
+  difference** — the spec's `baseUploadSuccessful` declares no `required`
   and no `additionalProperties: false`, so the validator accepts any object at
   all for it, including `{}`. The same is true of `/group/`, `/group/info/`,
   `/from_url/` and `/from_url/status/`. Those five pointers are named in

@@ -26,7 +26,7 @@
 import { jsonRecord } from '../../core/body.js'
 import { apiError } from '../../core/responses.js'
 import { route, type Route } from '../../core/router.js'
-import { protect } from './auth.js'
+import { protect, spendOperations } from './auth.js'
 import { blankPng } from '../../state/blank-png.js'
 import {
   type DerivativeJob,
@@ -128,6 +128,8 @@ const startJob = (
 
     const refusal = validate(request, body)
     if (refusal) return refusal
+    const exhausted = spendOperations(request)
+    if (exhausted) return exhausted
 
     const session = sessionOf(request)
     const source =
