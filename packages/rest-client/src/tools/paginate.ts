@@ -4,11 +4,12 @@ import { PaginatedList } from '../types/PaginatedList'
 function constructPageOptions<Options>(pageUrl: string, options: Options) {
   const url = new URL(pageUrl)
   const searchParams = Object.fromEntries(url.searchParams)
+  // A link with a cursor says all about where its page is, so the position the
+  // first page was asked for doesn't count any more.
+  const hasCursor = url.searchParams.has('from') || url.searchParams.has('to')
   const pageOptions: Options = {
     ...options,
-    // The link says where its page is, whatever the first page started from.
-    from: undefined,
-    to: undefined,
+    ...(hasCursor && { from: undefined, to: undefined, offset: undefined }),
     ...searchParams
   }
   return pageOptions
