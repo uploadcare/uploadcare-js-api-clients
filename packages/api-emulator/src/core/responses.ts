@@ -58,9 +58,11 @@ export const apiError = (
  * `response`, closing its connection, for a client on `node:http(s)`. When a
  * client that sent `Connection: close` (node-fetch does) isn't told the same,
  * Node keeps the socket for its next request. `@mswjs/interceptors` can't parse
- * a second request on such a socket, and passes it through to the real host.
+ * a second request on such a socket, and passes it through to the real host. A
+ * `Connection` header that a scenario set stays.
  */
 export const closing = (response: Response) => {
+  if (response.headers.has('connection')) return response
   // A new `Headers`: the interceptors only see what is set on one.
   const headers = new Headers(response.headers)
   headers.set('connection', 'close')

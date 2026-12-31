@@ -1,5 +1,5 @@
 import { REST_HOST } from './apis/rest/index.js'
-import { hostnameOf } from './core/host.js'
+import { hostnameOf, normalizeHost } from './core/host.js'
 import { handle } from './handle.js'
 import type { EmulatorSession } from './session.js'
 
@@ -71,26 +71,28 @@ export const createPolicy = (
     }
   }
   const emulated = new Set(
-    [...UPLOADCARE_HOSTS, ...cdnHosts].map((host) => host.toLowerCase())
+    [...UPLOADCARE_HOSTS, ...cdnHosts].map(normalizeHost)
   )
+  const isEmulated = (url: string) => {
+    const hostname = hostnameOf(url)
+    return emulated.has(hostname) || PREFIXED_CDN.test(hostname)
+  }
+  const isUploadcare = (url: string) => UPLOADCARE_DOMAIN.test(hostnameOf(url))
+  const passesThrough = (url: string) =>
+    !isEmulated(url) &&
+    (new URL(url).origin === ownOrigin ||
+      (unhandled === 'passthrough' && !isUploadcare(url)))
 
-  return (request: Request): Decision => {
-    const url = new URL(request.url)
-    const hostname = hostnameOf(request.url)
-    if (emulated.has(hostname) || PREFIXED_CDN.test(hostname)) {
-      return { kind: 'emulate' }
-    }
-    if (url.origin === ownOrigin) return { kind: 'passthrough' }
-    const uploadcare = UPLOADCARE_DOMAIN.test(hostname)
-    if (!uploadcare && unhandled === 'passthrough') {
-      return { kind: 'passthrough' }
-    }
-    const message = uploadcare
+  const decide = (request: Request): Decision => {
+    if (isEmulated(request.url)) return { kind: 'emulate' }
+    if (passesThrough(request.url)) return { kind: 'passthrough' }
+    const message = isUploadcare(request.url)
       ? `@uploadcare/api-emulator does not emulate ${request.method} ${request.url}`
       : `@uploadcare/api-emulator: ${request.method} ${request.url} is neither Uploadcare nor ${ownOrigin ? "this page's origin" : "allowed by unhandled: 'passthrough'"}`
     console.error(message)
     return { kind: 'refuse', error: new TypeError(message) }
   }
+  return { decide, passesThrough }
 }
 
 /**

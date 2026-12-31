@@ -88,6 +88,28 @@ describe.each<[string, () => unknown, () => unknown]>([
     await expectNoLeak('DELETE', status, 'close, foo')
   })
 
+  it('leaves a scenario the Connection header it sets', async () => {
+    resetSession().on(
+      'GET /info/',
+      () => new Response('x', { headers: { connection: 'keep-alive' } })
+    )
+    const agent = new http.Agent()
+    const connection = await new Promise((resolve, reject) => {
+      http
+        .get(
+          'http://upload.uploadcare.com/info/',
+          { agent, headers: { connection: 'close' } },
+          (response) => {
+            response.resume().on('end', () => {
+              resolve(response.headers.connection)
+            })
+          }
+        )
+        .on('error', reject)
+    })
+    expect(connection).toBe('keep-alive')
+  })
+
   it.runIf(name === './node')('after a preflight', () =>
     expectNoLeak('OPTIONS', 204)
   )

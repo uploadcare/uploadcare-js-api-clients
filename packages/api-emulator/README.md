@@ -250,9 +250,16 @@ const server = setupServer(
 )
 ```
 
-In Node, such a handler should also answer a request that has `Connection:
-close` with the same header, as `./node` and `./msw` do. Without it, Node may
-reuse the socket, and MSW passes the next request on it through to the network.
+MSW in Node (`setupServer`) sees a request when its connection opens, so a
+request on a connection that is already open goes out to the network. `./node`
+takes care of that; a server you set up yourself, with these handlers or with
+`emulatorHandlers()`, needs you to:
+
+- Call `server.listen()` before the first `fetch` to a host it answers. If
+  something did fetch before, give `fetch` new connections first:
+  `setGlobalDispatcher(new Agent())` from `undici`, right before `listen()`.
+- In a handler of your own, answer a request that has `Connection: close` with
+  the same header, or Node may reuse its socket. `emulatorHandlers()` does this.
 
 ### 4. In Node
 
@@ -276,6 +283,17 @@ It answers the global `fetch` and `node:http`/`node:https`, which is how
 The `node:http(s)` hook patches the module objects: a client calling
 `http.request` is answered, one holding a named `import { request }` taken
 before `reset()` is not. There's no macrotask hold. One emulator per process.
+
+While it runs, `fetch` gets new connections, so one opened before `reset()`
+can't take a request past the emulator. For that, it replaces undici's global
+dispatcher when that is an `Agent`, as it is by default, and puts it back on
+`stop()`. What `unhandled: 'passthrough'` lets out still goes through yours.
+A dispatcher of another kind (`MockAgent`, `ProxyAgent`) is left alone, with the
+connections it has.
+
+Every answer closes its connection, for the same reason. A scenario that sets a
+`Connection` header keeps it, and then a client may send its next request past
+the emulator.
 
 A DOM test environment's own `fetch` (happy-dom) or `XMLHttpRequest` (jsdom)
 goes out over `node:http(s)` too, and enforces CORS like a browser: the
