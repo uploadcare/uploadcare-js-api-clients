@@ -1,6 +1,6 @@
 import { apiError } from '../../core/responses.js'
 import { route, type Route } from '../../core/router.js'
-import { protect } from './auth.js'
+import { identify, protect } from './auth.js'
 import {
   fileInfo,
   fileOf,
@@ -142,7 +142,7 @@ export const groupRoutes: Route[] = [
   route(
     'GET',
     '/group/info/',
-    protect(({ request }) => {
+    identify(({ request }) => {
       const session = sessionOf(request)
       const params = new URL(request.url).searchParams
       const id = params.get('group_id')

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  DEMO_IMAGE_UUID,
   mintAuthToken,
   resetSession,
   SIGNED_UPLOADS_SECRET_KEY
@@ -163,6 +164,82 @@ it('accepts every endpoint with a `/*` scope', async () => {
   await expectUploaded(
     await bearer(token({ uc: { restrictions: { scope: ['/*'] } } }))
   )
+})
+
+const errorCodeOf = async (method: string, path: string, headers = {}) => {
+  const body = new FormData()
+  body.set('UPLOADCARE_PUB_KEY', 'demopublickey')
+  body.set('pub_key', 'demopublickey')
+  const response = await call(
+    `https://upload.uploadcare.com${path}`,
+    {
+      method,
+      headers: { accept: 'application/json', ...headers },
+      body: method === 'POST' ? body : null
+    },
+    { offSpec: 'only the token is asserted here' }
+  )
+  const { error } = (await response.json()) as {
+    error?: { error_code: string }
+  }
+  return error?.error_code
+}
+const scopedTo = (...scope: string[]) => ({
+  authorization: `Bearer ${token({ uc: { restrictions: { scope } } })}`
+})
+
+describe('which endpoints check a token', () => {
+  it.each([
+    '/base/',
+    '/multipart/start/',
+    '/from_url/',
+    '/group/',
+    '/derivative/image/generate/',
+    '/derivative/image/edit/'
+  ])('%s: a scope without it and no token at all are refused', async (path) => {
+    resetSession().use('signedUploads')
+    expect(await errorCodeOf('POST', path, scopedTo('/other/'))).toBe(
+      'ScopeForbiddenError'
+    )
+    expect(await errorCodeOf('POST', path)).toBe('SignatureRequiredError')
+    // Past the token: refused for the empty request, or not at all.
+    expect(await errorCodeOf('POST', path, scopedTo(path))).not.toMatch(
+      /Scope|Signature|AccessToken/
+    )
+  })
+
+  it.each([
+    [
+      'GET',
+      `/info/?pub_key=demopublickey&file_id=${DEMO_IMAGE_UUID}`,
+      undefined
+    ],
+    [
+      'GET',
+      '/group/info/?pub_key=demopublickey&group_id=nope~1',
+      'GroupNotFoundError'
+    ],
+    ['POST', '/multipart/complete/', 'MultipartFileIdRequiredError'],
+    [
+      'GET',
+      '/derivative/status/?pub_key=demopublickey&job_id=nope',
+      'job_not_found'
+    ]
+  ])('%s %s: a token changes nothing', async (method, path, answer) => {
+    resetSession().use('signedUploads')
+    expect(await errorCodeOf(method, path)).toBe(answer)
+    expect(await errorCodeOf(method, path, scopedTo('/base/'))).toBe(answer)
+    expect(await errorCodeOf(method, path, { authorization: 'Bearer x' })).toBe(
+      answer
+    )
+  })
+
+  it('still needs a public key where it needs no token', async () => {
+    const path = `/info/?file_id=${DEMO_IMAGE_UUID}`
+    expect(await errorCodeOf('GET', path, scopedTo('/info/'))).toBe(
+      'ProjectPublicKeyRequiredError'
+    )
+  })
 })
 
 it('spends `limits.operations`, then refuses', async () => {

@@ -4,6 +4,7 @@ import { beforeEach, vi, expect, describe, it } from 'vitest'
 import base from '../../src/api/base'
 import fromUrl from '../../src/api/fromUrl'
 import group from '../../src/api/group'
+import info from '../../src/api/info'
 import { uploadDirect } from '../../src/uploadFile/uploadDirect'
 import { uploadFile } from '../../src/uploadFile/uploadFile'
 import { uploadMultipart } from '../../src/uploadFile/uploadMultipart'
@@ -235,6 +236,25 @@ describeContract('authToken', () => {
     expect(error?.code).toBe('ScopeForbiddenError')
     // Final, so no refresh is attempted: a new token would be refused too.
     expect(resolver).toHaveBeenCalledTimes(1)
+  })
+
+  it('should upload and wait for the file with a token scoped to the upload', async () => {
+    // `/info/`, where `uploadFile` waits, is not a signed endpoint, so the
+    // scope does not have to name it.
+    const authToken = mintToken({ lifetime: 60_000, scope: ['/base/'] })
+
+    const file = await uploadFile(fileToUpload.data, { ...settings, authToken })
+
+    expect(file.uuid).toMatch(UUID)
+  })
+
+  it('should answer /info/ without any token', async () => {
+    const { file } = await base(fileToUpload.data, {
+      ...settings,
+      authToken: mintToken()
+    })
+
+    expect((await info(file, settings)).uuid).toBe(file)
   })
 
   it('should spend the operation limit and then refuse', async () => {

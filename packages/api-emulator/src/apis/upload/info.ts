@@ -1,13 +1,13 @@
 import { apiError } from '../../core/responses.js'
 import { route, type Route } from '../../core/router.js'
-import { protect } from './auth.js'
+import { identify } from './auth.js'
 import { fileInfo, fileOf, sessionOf, UUID } from '../../state/store.js'
 
 export const infoRoutes: Route[] = [
   route(
     'GET',
     '/info/',
-    protect(({ request, publicKey }) => {
+    identify(({ request, publicKey }) => {
       const params = new URL(request.url).searchParams
       const id = params.get('file_id')
       if (!id)
