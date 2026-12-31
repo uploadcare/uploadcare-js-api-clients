@@ -48,10 +48,10 @@ export const freshConnections = (passesThrough: (url: string) => boolean) => {
   for (const key of KEYS) {
     const previous: Dispatcher | undefined = Reflect.get(globalThis, key)
     const own = previous && replacementOf(previous)
-    if (!own) continue
-    Reflect.set(globalThis, key, own)
-    swaps.push({ key, previous, own })
+    if (own) swaps.push({ key, previous, own })
   }
+  // Not before all are made: making one can throw.
+  for (const { key, own } of swaps) Reflect.set(globalThis, key, own)
   return () => {
     for (const { key, previous, own } of swaps)
       // Not if someone set another one since.

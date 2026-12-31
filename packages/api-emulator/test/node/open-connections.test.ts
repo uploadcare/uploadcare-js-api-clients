@@ -165,14 +165,41 @@ it('refuses a foreign host although fetch has a connection open', async () => {
   await emulator.stop()
 })
 
-it('goes on when a second emulator is refused', async () => {
+it('goes on when a second emulator is refused, which leaves nothing behind', async () => {
   const [first, second] = [emulated(), emulated()]
-  await first.reset()
+  const session = await first.reset()
   await expect(second.reset()).rejects.toThrow('already replaced')
   expect(await read()).toBe(REFUSED)
   expect(requests).toBe(0)
+  expect(session.requests).toHaveLength(1)
+
   await first.stop()
+  await second.stop()
   expect(dispatchers()).toEqual(before)
+  expect(await read()).toBe('real')
+})
+
+it('leaves nothing behind when it cannot replace the dispatcher', async () => {
+  const [legacy = Symbol(), current = Symbol()] = KEYS
+  const agent = before.find((each) => each?.constructor.name === 'Agent')
+  /** Of the user's own, and not to be made without its options. */
+  class Agent {
+    constructor(options?: object) {
+      if (!options) throw new TypeError('no options')
+    }
+    dispatch() {
+      return true
+    }
+  }
+  const mine = new Agent({})
+  registry[current] = agent
+  registry[legacy] = mine
+
+  await expect(emulated().reset()).rejects.toThrow('no options')
+  expect(registry[current]).toBe(agent)
+  expect(registry[legacy]).toBe(mine)
+  registry[legacy] = before[0]
+  expect(await read()).toBe('real')
 })
 
 it('sends what passes through to the dispatcher that was there', async () => {
