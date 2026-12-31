@@ -281,6 +281,15 @@ describe('what `limits.operations` counts', () => {
     await expectUploaded(await bearer(limited))
   })
 
+  it('none for a URL that was uploaded before', async () => {
+    const limited = limitedTo(2)
+    const dedupe = `${FROM_URL}&check_URL_duplicates=1&save_URL_duplicates=1`
+    await send(limited, 'POST', dedupe)
+    const again = await send(limited, 'POST', dedupe)
+    expect(await again.json()).toMatchObject({ type: 'file_info' })
+    await expectUploaded(await bearer(limited))
+  })
+
   it('none for a request that is refused', async () => {
     const limited = limitedTo(1)
     const refused = [
