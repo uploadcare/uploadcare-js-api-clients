@@ -224,17 +224,44 @@ describe('what `limits.operations` counts', () => {
   })
 
   it('one for every file of a direct upload, or none if they are too many', async () => {
+    const session = resetSession()
+    const before = session.files.size
     const files = form({})
     files.set('file', new Blob(['1']), 'a')
-    files.set('other', new Blob(['2']), 'b')
+    files.set('file2', new Blob(['22']), 'b')
 
     const short = limitedTo(1)
     expect((await send(short, 'POST', '/base/', files)).status).toBe(403)
+    expect(session.files.size).toBe(before)
     await expectUploaded(await bearer(short))
 
     const enough = limitedTo(2)
     expect((await send(enough, 'POST', '/base/', files)).status).toBe(200)
+    expect(session.files.size).toBe(before + 3)
     await expectSpent(enough)
+  })
+
+  it('none for a file that could not be read', async () => {
+    const limited = limitedTo(1)
+    vi.spyOn(Blob.prototype, 'arrayBuffer').mockRejectedValueOnce(
+      new Error('unreadable')
+    )
+    await expect(bearer(limited)).rejects.toThrow('unreadable')
+    await expectUploaded(await bearer(limited))
+  })
+
+  it('no more than the limit, of requests sent at once', async () => {
+    const session = resetSession()
+    const before = session.files.size
+    const limited = limitedTo(1)
+    const answers = await Promise.all(
+      Array.from({ length: 32 }, () => bearer(limited))
+    )
+    const bodies = await Promise.all(
+      answers.map((answer) => answer.json() as Promise<{ file?: string }>)
+    )
+    expect(bodies.filter(({ file }) => file !== undefined)).toHaveLength(1)
+    expect(session.files.size).toBe(before + 1)
   })
 
   it('none for a group, a read, or the end of a multipart upload', async () => {
@@ -281,13 +308,13 @@ describe('what `limits.operations` counts', () => {
     await expectUploaded(await bearer(limited))
   })
 
-  it('none for a URL that was uploaded before', async () => {
+  it('one for a URL that was uploaded before', async () => {
     const limited = limitedTo(2)
     const dedupe = `${FROM_URL}&check_URL_duplicates=1&save_URL_duplicates=1`
     await send(limited, 'POST', dedupe)
     const again = await send(limited, 'POST', dedupe)
     expect(await again.json()).toMatchObject({ type: 'file_info' })
-    await expectUploaded(await bearer(limited))
+    await expectSpent(limited)
   })
 
   it('none for a request that is refused', async () => {

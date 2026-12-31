@@ -91,6 +91,9 @@ export const fromUrlRoutes: Route[] = [
           'URLHostPrivateIPForbiddenError'
         )
 
+      const exhausted = spendOperations(request)
+      if (exhausted) return exhausted
+
       // The client's `fileName` option overrides the name the URL would
       // otherwise imply.
       const name = params.get('filename') ?? nameFromUrl(sourceUrl)
@@ -110,9 +113,6 @@ export const fromUrlRoutes: Route[] = [
         const file = session.files.get(duplicate)
         if (file) return Response.json({ type: 'file_info', ...fileInfo(file) })
       }
-
-      const exhausted = spendOperations(request)
-      if (exhausted) return exhausted
 
       const host = hostOf(sourceUrl)
       const uuid =

@@ -229,8 +229,8 @@ const verifyAuthToken = async (
 /**
  * Takes `count` operations off the limit of the request's Bearer token, or
  * answers the refusal when they are more than it has left. For a route behind
- * {@link protect}, which has verified the token, to call right before it saves a
- * file or starts a job: a request refused earlier costs nothing.
+ * {@link protect}, which has verified the token, to call once nothing else can
+ * refuse the request: a refused one costs nothing.
  *
  * The routes that call it are the ones with a price in the table at
  * https://uploadcare.com/docs/api/upload/authentication/#jwt-scope. The rest are

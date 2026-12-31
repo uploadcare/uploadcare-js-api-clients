@@ -321,7 +321,7 @@ session holds every upload's bytes twice.
 
 ## What's implemented today
 
-The Upload API's `POST /base/` (single-file upload), `GET /info/` (file
+The Upload API's `POST /base/` (one or more files), `GET /info/` (file
 metadata), `POST /from_url/` / `GET /from_url/status/`, `POST /group/` /
 `GET /group/info/`, and multipart upload (`POST /multipart/start/`, the part
 `PUT`, `POST /multipart/complete/`) all exist today, and so does the CDN. A
@@ -574,10 +574,11 @@ gaps below).
 Three things the spec doesn't model, which the validator accommodates rather
 than "fixing" the emulator to match literally:
 
-- The `/base/` success schema describes a `{ "<filename>": "<uuid>" }` map,
-  because that's the real API's shape; the emulator answers `{ "file": "<uuid>" }`,
-  which is what upload-client reads. **This divergence is not caught, and not
-  waived either** — the spec's `baseUploadSuccessful` declares no `required`
+- The `/base/` success schema describes a `{ "<filename>": "<uuid>" }` map. The
+  [docs](https://uploadcare.com/docs/api/upload/upload/base-upload/) name each
+  file by its form field, and so does the emulator: `{ "file": "<uuid>" }` is
+  what upload-client sends and reads. **The schema doesn't catch the
+  difference** — the spec's `baseUploadSuccessful` declares no `required`
   and no `additionalProperties: false`, so the validator accepts any object at
   all for it, including `{}`. The same is true of `/group/`, `/group/info/`,
   `/from_url/` and `/from_url/status/`. Those five pointers are named in
