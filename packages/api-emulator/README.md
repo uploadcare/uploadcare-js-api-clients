@@ -384,16 +384,16 @@ and the emulator agree, not that either matches production.
 own files, so what a test uploads is there at once, with its metadata and tags,
 and `@uploadcare/rest-client` runs against it unchanged (its `npm test` does).
 
-| Endpoint                                              | Notes                                                                             |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `GET /files/`                                         | `limit`, `ordering`, `stored`, `removed`, and paging by `next`/`previous`         |
-| `GET /files/<uuid>/`                                  | `include=appdata` answers what a test put in `session.files.get(uuid).appdata`    |
-| `PUT`, `DELETE /files/<uuid>/storage/`                | A deleted file moves to `session.removed`: the CDN and Upload API stop finding it |
-| `PUT`, `DELETE /files/storage/`                       | Up to 100 files                                                                   |
-| `POST /files/local_copy/`                             | Effects in `source` are ignored: the copy has the original's bytes                |
-| `GET /files/<uuid>/metadata/`, and `/metadata/<key>/` | `PUT` and `DELETE` one key                                                        |
-| `GET`, `PUT`, `PATCH /files/<uuid>/tags/`             |                                                                                   |
-| `POST /files/search/`                                 | Full text is a plain substring match; `fuzziness` changes nothing                 |
+| Endpoint                                              | Notes                                                                                        |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `GET /files/`                                         | `limit`, `ordering`, `stored`, `removed`, and paging by `next`/`previous`                    |
+| `GET /files/<uuid>/`                                  | `include=appdata` answers what a test put in `session.files.get(uuid).appdata`               |
+| `PUT`, `DELETE /files/<uuid>/storage/`                | A deleted file keeps its record here, but leaves `session.files`, the CDN and the Upload API |
+| `PUT`, `DELETE /files/storage/`                       | Up to 100 files                                                                              |
+| `POST /files/local_copy/`                             | Effects in `source` are ignored: the copy has the original's bytes                           |
+| `GET /files/<uuid>/metadata/`, and `/metadata/<key>/` | `PUT` and `DELETE` one key                                                                   |
+| `GET`, `PUT`, `PATCH /files/<uuid>/tags/`             |                                                                                              |
+| `POST /files/search/`                                 | Full text is a plain substring match; `fuzziness` changes nothing                            |
 
 Webhooks, groups, conversion, add-ons, remote copy and project info aren't
 there yet. They answer `501`, with a `detail` naming the method and URL, and
