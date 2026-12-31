@@ -1,4 +1,5 @@
-import { dirname, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import dts from 'vite-plugin-dts'
@@ -30,6 +31,32 @@ const dropStrandedPureAnnotations = {
     handler: (code) =>
       code.replace(/(?:\/\* @__PURE__ \*\/\s*)+(?=[)\]},;]|$)/g, '')
   }
+}
+
+const typesDir = resolve(__dirname, 'dist/types')
+
+/**
+ * Node's ESM resolution wants a file extension on every relative import, in
+ * declarations too: without one, `moduleResolution: nodenext` can't follow it
+ * and the types turn into `any`. Bundling the declarations isn't an option
+ * here: it drops base types of the chains in `fluent`, and gives `tiny` a
+ * `ModifiersChain` of its own that doesn't fit the one of the main entry.
+ */
+const addExtensions = (filePath, content) => {
+  const dir = resolve(__dirname, 'src', relative(typesDir, dirname(filePath)))
+
+  return content.replace(
+    /((?:from|import|module)\s*\(?\s*)(['"])(\.\.?(?:\/[^'"]*)?)\2/g,
+    (match, before, quote, path) => {
+      if (/\.[cm]?js$/.test(path)) return match
+
+      const target = existsSync(resolve(dir, `${path}.ts`))
+        ? `${path}.js`
+        : `${path.replace(/\/$/, '')}/index.js`
+
+      return `${before}${quote}${target}${quote}`
+    }
+  )
 }
 
 // The IIFE wrapper assigns the global as a top-level `var UCCdnUrl`, so the
@@ -94,8 +121,11 @@ export default defineConfig(({ mode }) => {
       : [
           dropStrandedPureAnnotations,
           dts({
-            outDirs: resolve(__dirname, 'dist/types'),
+            outDirs: typesDir,
             insertTypesEntry: true,
+            beforeWriteFile: (filePath, content) => ({
+              content: addExtensions(filePath, content)
+            }),
             // Only the library ships: no test configs, doc fixtures or the
             // IIFE wrapper, which has no types entry of its own.
             exclude: [

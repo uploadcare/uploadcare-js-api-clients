@@ -58,6 +58,9 @@ jobs:
       - name: Run build
         working-directory: ./
         run: npm run build
+      - name: Check the published types
+        working-directory: ./
+        run: node scripts/check-types.mjs
       - name: Run lint
         working-directory: ./
         run: npm run lint
