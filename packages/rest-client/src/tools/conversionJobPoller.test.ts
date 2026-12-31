@@ -12,7 +12,8 @@ describe('conversionJobPoller', () => {
   it('should work with video conversion', async () => {
     const paths = [
       `${VIDEO_UUID}/video/-/invalid/`,
-      `${VIDEO_UUID}/video/-/size/x20/`
+      // The API refuses a side of less than 32 pixels.
+      `${VIDEO_UUID}/video/-/size/x240/`
     ]
     const promises = await conversionJobPoller(
       {
@@ -31,6 +32,8 @@ describe('conversionJobPoller', () => {
       result: null
     })
     const finishedJob = await promises[1]
+    // First, so that a refused conversion says why.
+    expect(finishedJob.error).toBeNull()
     // test types for `thumbnailsGroupUuid` presence
     expect(finishedJob.result?.thumbnailsGroupUuid).toBeTypeOf('string')
     expect(finishedJob).toEqual(
