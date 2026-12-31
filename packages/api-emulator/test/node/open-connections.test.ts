@@ -51,6 +51,7 @@ const registry = globalThis as unknown as Record<symbol, object | undefined>
 const KEYS = ['undici.globalDispatcher.1', 'undici.globalDispatcher.2'].map(
   (name) => Symbol.for(name)
 )
+type Dispatcher = { dispatch(options: object, handler: unknown): boolean }
 const dispatchers = () => KEYS.map((key) => registry[key])
 const setAll = (dispatcher: object) => {
   for (const key of KEYS) if (registry[key]) registry[key] = dispatcher
@@ -80,6 +81,58 @@ it('answers fetch although it has a connection open, and gives it back', async (
     expect(await read()).toBe('real')
     requests = 0
   }
+})
+
+it('answers a fetch that was saved before the start, and logs each request once', async () => {
+  const saved = fetch
+  const emulator = emulated()
+  const session = await emulator.reset()
+
+  const readSaved = async () => (await saved(url)).text()
+  expect([await readSaved(), await readSaved(), await read()]).toEqual([
+    REFUSED,
+    REFUSED,
+    REFUSED
+  ])
+  await new Promise((resolve, reject) => {
+    http
+      .get(url, (response) => response.resume().on('end', resolve))
+      .on('error', reject)
+  })
+  expect(requests).toBe(0)
+  expect(session.requests).toHaveLength(4)
+})
+
+it('swaps the wrapper undici 8 keeps for older versions too', async () => {
+  /** Like undici's: under `.1`, for an `Agent` under `.2`. */
+  class Dispatcher1Wrapper {
+    readonly #dispatcher: Dispatcher
+    constructor(dispatcher: Dispatcher) {
+      this.#dispatcher = dispatcher
+    }
+    dispatch(options: object, handler: unknown) {
+      return this.#dispatcher.dispatch(options, handler)
+    }
+  }
+  const [legacy = Symbol(), current = Symbol()] = KEYS
+  const agent = before.find(
+    (each) => each?.constructor.name === 'Agent'
+  ) as Dispatcher
+  const wrapper = new Dispatcher1Wrapper(agent)
+  registry[legacy] = wrapper
+  registry[current] = agent
+
+  const emulator = emulated()
+  await emulator.reset()
+  expect(registry[legacy]).toBeInstanceOf(Dispatcher1Wrapper)
+  expect(registry[legacy]).not.toBe(wrapper)
+  expect([await read(), await read()]).toEqual([REFUSED, REFUSED])
+  expect(requests).toBe(0)
+
+  await emulator.stop()
+  expect(dispatchers()).toEqual([wrapper, agent])
+  expect(registry[legacy]).toBe(wrapper)
+  expect(registry[current]).toBe(agent)
 })
 
 it('answers node:http although its agent has a connection open', async () => {

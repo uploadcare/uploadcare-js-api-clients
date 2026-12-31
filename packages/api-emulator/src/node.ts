@@ -1,5 +1,6 @@
 import { ClientRequestInterceptor } from '@mswjs/interceptors/ClientRequest'
 import { FetchInterceptor } from '@mswjs/interceptors/fetch'
+import { HttpRequestInterceptor } from '@mswjs/interceptors/http'
 import { freshConnections } from './core/dispatcher.js'
 import { closing } from './core/responses.js'
 import { resetSession } from './index.js'
@@ -11,13 +12,9 @@ export type { EmulatorOptions } from './policy.js'
 export type NodeEmulator = Emulator
 
 /**
- * The Uploadcare emulator, in this Node process. Two ways in, one state:
- *
- * - `FetchInterceptor` answers the global `fetch`;
- * - `ClientRequestInterceptor` answers `node:http`/`node:https`, which is how
- *   `@uploadcare/upload-client` sends in Node. It patches the module objects,
- *   so a client must call `http.request` (or `get`), not a named import bound
- *   before `reset()`.
+ * The Uploadcare emulator, in this Node process. It answers every HTTP request,
+ * whichever way it is sent: the global `fetch`, or `node:http`/`node:https`,
+ * which is how `@uploadcare/upload-client` sends in Node.
  *
  * A DOM test environment (happy-dom, jsdom) swaps the global `fetch` for its
  * own, which goes out over `node:http(s)` and enforces CORS like a browser: it
@@ -32,52 +29,54 @@ export const setupEmulator = (options: EmulatorOptions = {}): NodeEmulator => {
   const { decide, passesThrough } = createPolicy(options)
 
   const start = () => {
+    // The only one with a listener, so a request is answered and logged once: it
+    // gets them all, from a `fetch` saved before the start too. The other two are
+    // applied for what they patch: `fetch`'s errors, and `node:http`'s sockets.
+    const everyRequest = new HttpRequestInterceptor()
     const interceptors = [
+      everyRequest,
       new FetchInterceptor(),
       new ClientRequestInterceptor()
     ]
-    for (const interceptor of interceptors) {
-      interceptor.on('request', async ({ request, controller }) => {
-        const decision = decide(request)
-        if (decision.kind === 'passthrough') return
-        if (decision.kind === 'refuse')
-          return controller.errorWith(decision.error)
-        if (request.method === 'OPTIONS') {
-          return controller.respondWith(
-            closing(
-              new Response(null, {
-                status: 204,
-                headers: {
-                  'access-control-allow-origin': '*',
-                  'access-control-allow-methods':
-                    'GET, POST, PUT, DELETE, HEAD, OPTIONS',
-                  'access-control-allow-headers':
-                    request.headers.get('access-control-request-headers') ??
-                    '*',
-                  'access-control-max-age': '86400'
-                }
-              })
-            )
-          )
-        }
-        const response = await answer(request)
-        if (!response)
-          return controller.errorWith(new TypeError('Failed to fetch'))
-        const headers = new Headers(response.headers)
-        headers.set('access-control-allow-origin', '*')
-        headers.set('access-control-expose-headers', '*')
-        controller.respondWith(
+    everyRequest.on('request', async ({ request, controller }) => {
+      const decision = decide(request)
+      if (decision.kind === 'passthrough') return
+      if (decision.kind === 'refuse')
+        return controller.errorWith(decision.error)
+      if (request.method === 'OPTIONS') {
+        return controller.respondWith(
           closing(
-            new Response(response.body, {
-              status: response.status,
-              statusText: response.statusText,
-              headers
+            new Response(null, {
+              status: 204,
+              headers: {
+                'access-control-allow-origin': '*',
+                'access-control-allow-methods':
+                  'GET, POST, PUT, DELETE, HEAD, OPTIONS',
+                'access-control-allow-headers':
+                  request.headers.get('access-control-request-headers') ?? '*',
+                'access-control-max-age': '86400'
+              }
             })
           )
         )
-      })
-      interceptor.apply()
-    }
+      }
+      const response = await answer(request)
+      if (!response)
+        return controller.errorWith(new TypeError('Failed to fetch'))
+      const headers = new Headers(response.headers)
+      headers.set('access-control-allow-origin', '*')
+      headers.set('access-control-expose-headers', '*')
+      controller.respondWith(
+        closing(
+          new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers
+          })
+        )
+      )
+    })
+    for (const interceptor of interceptors) interceptor.apply()
     const useOldConnections = freshConnections(passesThrough)
     return () => {
       useOldConnections()
