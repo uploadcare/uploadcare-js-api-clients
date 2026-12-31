@@ -8,7 +8,10 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 export default defineConfig({
   plugins: [
     dts({
-      insertTypesEntry: true,
+      // Flatten each entry's types into one file. Unbundled declarations
+      // import each other without a file extension, which Node's ESM
+      // resolution rejects.
+      bundleTypes: true,
       exclude: ['**/*.dev.ts']
     })
   ],

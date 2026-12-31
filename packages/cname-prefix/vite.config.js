@@ -6,7 +6,17 @@ import dts from 'vite-plugin-dts'
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({
-  plugins: [dts({ insertTypesEntry: true })],
+  plugins: [
+    dts({
+      // Flatten each entry's types into one file. Unbundled declarations
+      // import each other without a file extension, which Node's ESM
+      // resolution rejects.
+      bundleTypes: true,
+      // Only `src`, with Node's types. The default config brings Vitest's
+      // declarations along, and they would end up in the bundle.
+      tsconfigPath: resolve(__dirname, 'tsconfig.build.json')
+    })
+  ],
   build: {
     lib: {
       entry: {
