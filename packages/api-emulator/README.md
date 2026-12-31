@@ -240,6 +240,10 @@ const server = setupServer(
 )
 ```
 
+In Node, such a handler should also answer a request that has `Connection:
+close` with the same header, as `./node` and `./msw` do. Without it, Node may
+reuse the socket, and MSW passes the next request on it through to the network.
+
 ### 4. In Node
 
 `@uploadcare/api-emulator/node` is `./browser` for a Node process: the same

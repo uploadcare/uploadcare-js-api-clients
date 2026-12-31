@@ -1,5 +1,6 @@
 import { ClientRequestInterceptor } from '@mswjs/interceptors/ClientRequest'
 import { FetchInterceptor } from '@mswjs/interceptors/fetch'
+import { closing } from './core/responses.js'
 import { resetSession } from './index.js'
 import { answer, createPolicy } from './policy.js'
 import type { Emulator, EmulatorOptions } from './policy.js'
@@ -42,17 +43,20 @@ export const setupEmulator = (options: EmulatorOptions = {}): NodeEmulator => {
           return controller.errorWith(decision.error)
         if (request.method === 'OPTIONS') {
           return controller.respondWith(
-            new Response(null, {
-              status: 204,
-              headers: {
-                'access-control-allow-origin': '*',
-                'access-control-allow-methods':
-                  'GET, POST, PUT, DELETE, HEAD, OPTIONS',
-                'access-control-allow-headers':
-                  request.headers.get('access-control-request-headers') ?? '*',
-                'access-control-max-age': '86400'
-              }
-            })
+            closing(
+              new Response(null, {
+                status: 204,
+                headers: {
+                  'access-control-allow-origin': '*',
+                  'access-control-allow-methods':
+                    'GET, POST, PUT, DELETE, HEAD, OPTIONS',
+                  'access-control-allow-headers':
+                    request.headers.get('access-control-request-headers') ??
+                    '*',
+                  'access-control-max-age': '86400'
+                }
+              })
+            )
           )
         }
         const response = await answer(request)
@@ -62,11 +66,13 @@ export const setupEmulator = (options: EmulatorOptions = {}): NodeEmulator => {
         headers.set('access-control-allow-origin', '*')
         headers.set('access-control-expose-headers', '*')
         controller.respondWith(
-          new Response(response.body, {
-            status: response.status,
-            statusText: response.statusText,
-            headers
-          })
+          closing(
+            new Response(response.body, {
+              status: response.status,
+              statusText: response.statusText,
+              headers
+            })
+          )
         )
       })
       interceptor.apply()

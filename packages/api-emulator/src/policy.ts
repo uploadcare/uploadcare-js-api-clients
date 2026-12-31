@@ -1,3 +1,4 @@
+import { hostnameOf } from './core/host.js'
 import { handle } from './index.js'
 import type { EmulatorSession } from './session.js'
 
@@ -72,11 +73,12 @@ export const createPolicy = (
 
   return (request: Request): Decision => {
     const url = new URL(request.url)
-    if (emulated.has(url.hostname) || PREFIXED_CDN.test(url.hostname)) {
+    const hostname = hostnameOf(request.url)
+    if (emulated.has(hostname) || PREFIXED_CDN.test(hostname)) {
       return { kind: 'emulate' }
     }
     if (url.origin === ownOrigin) return { kind: 'passthrough' }
-    const uploadcare = UPLOADCARE_DOMAIN.test(url.hostname)
+    const uploadcare = UPLOADCARE_DOMAIN.test(hostname)
     if (!uploadcare && unhandled === 'passthrough') {
       return { kind: 'passthrough' }
     }

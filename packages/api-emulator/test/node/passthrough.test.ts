@@ -40,6 +40,7 @@ it('still refuses an Uploadcare host it does not emulate, naming it', async () =
   const error = vi.spyOn(console, 'error').mockImplementation(() => {})
   const urls = [
     'https://api.uploadcare.com/files/',
+    'https://api.uploadcare.com./files/',
     'https://sub.ucarecdn.com/'
   ]
 

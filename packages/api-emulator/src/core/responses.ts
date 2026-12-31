@@ -55,6 +55,20 @@ export const apiError = (
 }
 
 /**
+ * `response`, closing its connection, for a client on `node:http(s)`. When a
+ * client that sent `Connection: close` (node-fetch does) isn't told the same,
+ * Node keeps the socket for its next request. `@mswjs/interceptors` can't parse
+ * a second request on such a socket, and passes it through to the real host.
+ */
+export const closing = (response: Response) => {
+  // A new `Headers`: the interceptors only see what is set on one.
+  const headers = new Headers(response.headers)
+  headers.set('connection', 'close')
+  const { status, statusText } = response
+  return new Response(response.body, { status, statusText, headers })
+}
+
+/**
  * A network error rather than an answer: every transport (`./listen`, the
  * browser worker and XHR interceptor, a Playwright route) fails the request the
  * way a dropped connection would. For the part `PUT` that leaks an
