@@ -1,5 +1,6 @@
 import { http, passthrough } from 'msw'
 import type { RequestHandler } from 'msw'
+import { closing } from './core/responses.js'
 import { answersInSameTask } from './core/scenarios.js'
 import { answer, createPolicy } from './policy.js'
 import type { EmulatorOptions } from './policy.js'
@@ -25,7 +26,7 @@ const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve))
 export const emulatorHandlers = (
   options: EmulatorOptions = {}
 ): RequestHandler[] => {
-  const decide = createPolicy(options, globalThis.location?.origin)
+  const { decide } = createPolicy(options, globalThis.location?.origin)
   return [
     http.all('*', async ({ request }) => {
       const decision = decide(request)
@@ -40,7 +41,8 @@ export const emulatorHandlers = (
       // never be observed. A real network can't answer that fast. A scenario
       // registered with `hold: false` opts out, to reproduce that race.
       if (!answersInSameTask(response)) await nextTask()
-      return response
+      // Only `node:http(s)` clients have this header; a page's never do.
+      return request.headers.has('connection') ? closing(response) : response
     })
   ]
 }

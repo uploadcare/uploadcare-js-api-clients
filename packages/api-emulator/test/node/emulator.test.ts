@@ -41,6 +41,28 @@ it('serves an uploaded file back from every CDN host, over fetch', async () => {
   }
 })
 
+it('answers a CDN host with or without the final dot, however it was configured', async () => {
+  await emulator.stop()
+  const dotted = setupEmulator({
+    cdnHosts: ['Dotted.example.', 'plain.example']
+  })
+  try {
+    await dotted.reset()
+    const uuid = await upload(new Uint8Array([1]))
+    for (const host of ['dotted.example', 'plain.example'])
+      for (const dot of ['', '.'])
+        expect((await fetch(`https://${host}${dot}/${uuid}/`)).status).toBe(200)
+  } finally {
+    await dotted.stop()
+  }
+})
+
+it('answers a host written with its final dot', async () => {
+  const uuid = await upload(new Uint8Array([1]))
+  const response = await fetch(`https://ucarecdn.com./${uuid}/`)
+  expect(response.status).toBe(200)
+})
+
 it('answers node:https too, from the same state', async () => {
   const uuid = await upload(new Uint8Array([1]))
 

@@ -240,6 +240,17 @@ const server = setupServer(
 )
 ```
 
+MSW in Node (`setupServer`) sees a request when its connection opens, so a
+request on a connection that is already open goes out to the network. `./node`
+takes care of that; a server you set up yourself, with these handlers or with
+`emulatorHandlers()`, needs you to:
+
+- Call `server.listen()` before the first `fetch` to a host it answers. If
+  something did fetch before, give `fetch` new connections first:
+  `setGlobalDispatcher(new Agent())` from `undici`, right before `listen()`.
+- In a handler of your own, answer a request that has `Connection: close` with
+  the same header, or Node may reuse its socket. `emulatorHandlers()` does this.
+
 ### 4. In Node
 
 `@uploadcare/api-emulator/node` is `./browser` for a Node process: the same
@@ -257,11 +268,22 @@ beforeEach(() => emulator.reset())
 afterAll(() => emulator.stop()) // restores the real fetch and node:http(s)
 ```
 
-It answers the global `fetch` and `node:http`/`node:https`, which is how
+It answers every HTTP request of the process: the global `fetch`, also one saved
+before `reset()`, and `node:http`/`node:https`, which is how
 `@uploadcare/upload-client` sends in Node, so `uploadFile()` works unchanged.
-The `node:http(s)` hook patches the module objects: a client calling
-`http.request` is answered, one holding a named `import { request }` taken
-before `reset()` is not. There's no macrotask hold. One emulator per process.
+There's no macrotask hold. One emulator per process.
+
+While it runs, `fetch` gets new connections, so one opened before `reset()`
+can't take a request past the emulator. For that, it replaces undici's global
+dispatcher when that is an `Agent`, as it is by default, and puts it back on
+`stop()`. What `unhandled: 'passthrough'` lets out still goes through yours.
+A dispatcher of another kind (`MockAgent`, `ProxyAgent`) is left alone, with the
+connections it has. So is one you set while the emulator runs: set it before
+`reset()`, or give it no open connection to a host the emulator answers.
+
+Every answer closes its connection, for the same reason. A scenario that sets a
+`Connection` header keeps it, and then a client may send its next request past
+the emulator.
 
 A DOM test environment's own `fetch` (happy-dom) or `XMLHttpRequest` (jsdom)
 goes out over `node:http(s)` too, and enforces CORS like a browser: the

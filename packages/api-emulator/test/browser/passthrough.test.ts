@@ -30,6 +30,7 @@ it('still fails an unrouted Uploadcare path rather than reaching the real API', 
 it.each([
   'https://social.uploadcare.com/',
   'https://api.uploadcare.com/files/',
+  'https://api.uploadcare.com./files/',
   'https://sub.ucarecdn.com/'
 ])(
   'still refuses %s, an Uploadcare host it does not emulate, naming it',
