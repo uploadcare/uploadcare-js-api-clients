@@ -359,8 +359,9 @@ metadata), `POST /from_url/` / `GET /from_url/status/`, `POST /group/` /
 `PUT`, `POST /multipart/complete/`) all exist today, and so does the CDN. A
 part `PUT` carrying an `Authorization` header fails as a network error, as the
 real presigned storage URL does. All three kinds of upload keep the
-`metadata[<key>]` and `tags` sent with them. More than 50 metadata keys are
-refused; the length of a key or a value isn't checked.
+`metadata[<key>]` and `tags` sent with them. Metadata that can't be kept (more
+than 50 keys, an empty value, a key or value that is too long or malformed) is
+skipped, and named in the answer's `Warning` header.
 
 So do the AI derivative endpoints, `POST /derivative/image/generate/`,
 `POST /derivative/image/edit/` and `GET /derivative/status/`
@@ -421,7 +422,7 @@ and `@uploadcare/rest-client` runs against it unchanged (its `npm test` does).
 | `POST /files/local_copy/`                             | Effects in `source` are ignored: the copy has the original's bytes                           |
 | `GET /files/<uuid>/metadata/`, and `/metadata/<key>/` | `PUT` and `DELETE` one key                                                                   |
 | `GET`, `PUT`, `PATCH /files/<uuid>/tags/`             |                                                                                              |
-| `POST /files/search/`                                 | Full text is a plain substring match; `fuzziness` changes nothing                            |
+| `POST /files/search/`                                 | Every full-text match scores the same, and `fuzziness` changes nothing                       |
 
 Webhooks, groups, conversion, add-ons, remote copy and project info aren't
 there yet. They answer `501`, with a `detail` naming the method and URL, and
@@ -559,7 +560,7 @@ union; `PresetArgs` types each one's args.
 | `derivativesDisabled` | none                                       | Both derivative POSTs answer `403 derivative_disabled`.                                                                                                                                                                       |
 | `derivativesInstant`  | none                                       | A derivative status poll answers the job's terminal frame, for a client that polls on an interval it can't shorten. It wraps the scenarios registered before it: after `derivativeFailure`, the error comes on the first poll. |
 | `derivativeFailure`   | `{ code }`                                 | Every derivative job started after it reports `processing` once, then an `error` frame (`error_source: 'ai_gateway'`) with `code`: `content_moderated` or `provider_unavailable`. No file is stored.                        |
-| `searchLag`           | `{ times? }`                               | REST search answers from the files as they are now, for the next `times` searches or until the session is reset: a new file isn't found, a deleted one leaves a short page. The real index lags by some 16 to 32 seconds.   |
+| `searchLag`           | `{ times? }`                               | REST search answers from the files as they are now, for the next `times` searches or until the session is reset: a new file isn't found but by its uuid, a deleted one leaves a short page. The real index lags by some 16 to 32 seconds.|
 
 A `publicKey` models project ownership: it scopes the preset to that one
 project, and adds the project to the session's known keys. Without one, the

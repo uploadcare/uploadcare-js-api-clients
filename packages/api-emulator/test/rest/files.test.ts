@@ -34,7 +34,7 @@ const uuidsOf = (list: { results: { uuid: string }[] }) =>
 it('answers an uploaded file with its metadata and tags', async () => {
   const uuid = await upload({
     name: 'a b.jpg',
-    fields: { 'metadata[userId]': '1', tags: 'Cat, animal,,cat' }
+    fields: { 'metadata[userId]': '1', tags: 'Cat, animal,cat' }
   })
 
   expect(await rest('GET', `/files/${uuid}/`)).toEqual({
@@ -112,8 +112,13 @@ it('keeps the metadata and tags of from_url and multipart uploads', async () => 
   ])
 })
 
-it('refuses an upload with more than 50 tags', async () => {
-  const tags = Array.from({ length: 51 }, (_, index) => `t${index}`).join()
+it.each([
+  [
+    Array.from({ length: 51 }, (_, index) => `t${index}`).join(),
+    'Too many tags: 51 (max 50).'
+  ],
+  ['cat,,dog', 'Tag may not be blank.']
+])('refuses an upload with the tags %s', async (tags, content) => {
   await expect(upload({ fields: { tags } })).rejects.toThrow()
   const session = resetSession()
   const form = new FormData()
@@ -129,7 +134,7 @@ it('refuses an upload with more than 50 tags', async () => {
   expect(await response?.json()).toEqual({
     error: {
       status_code: 400,
-      content: 'Too many tags: 51 (max 50).',
+      content,
       error_code: 'UploadViewsError'
     }
   })
@@ -150,9 +155,10 @@ it('adds appdata only when asked, and answers what a test put there', async () =
     data: { infected: false }
   }
   if (file) file.appdata = { uc_clamav_virus_scan: scan }
-  expect(
-    (await rest('GET', `/files/${uuid}/?include=appdata`)).body
-  ).toHaveProperty('appdata', { uc_clamav_virus_scan: scan })
+  for (const include of ['appdata', 'other, appdata'])
+    expect(
+      (await rest('GET', `/files/${uuid}/?include=${include}`)).body
+    ).toHaveProperty('appdata', { uc_clamav_virus_scan: scan })
 })
 
 it.each(['storage/', 'metadata/key/'])(
@@ -170,13 +176,15 @@ it('stores, deletes and brings back a file', async () => {
   const path = `/files/${uuid}/storage/`
   expect((await rest('GET', `/files/${uuid}/`)).body.datetime_stored).toBeNull()
 
-  expect((await rest('PUT', path)).body.datetime_stored).toEqual(
-    expect.any(String)
-  )
+  const stored = await rest('PUT', path)
+  expect(stored.body.datetime_stored).toEqual(expect.any(String))
+  // Again: it stays stored since then.
+  expect(await rest('PUT', path)).toEqual(stored)
 
   const deleted = await rest('DELETE', path)
   expect(deleted.body).toMatchObject({
     datetime_removed: expect.any(String),
+    datetime_stored: null,
     original_file_url: null
   })
   // The record stays; the file is gone from everywhere else.
@@ -193,7 +201,10 @@ it('stores, deletes and brings back a file', async () => {
   // Again: the same record.
   expect(await rest('DELETE', path)).toEqual(deleted)
 
-  expect((await rest('PUT', path)).body.datetime_removed).toBeNull()
+  expect((await rest('PUT', path)).body).toMatchObject({
+    datetime_removed: null,
+    datetime_stored: expect.any(String)
+  })
   expect((await call(`https://ucarecdn.com/${uuid}/`)).status).toBe(200)
 })
 
@@ -303,7 +314,22 @@ it.each(['datetime_uploaded', '-datetime_uploaded'])(
   }
 )
 
-it('filters the list by stored and removed, and counts both', async () => {
+it('starts a page after from, and ends it before to', async () => {
+  const uuids = [await upload(), await upload(), await upload()]
+  const all = (await rest<List>('GET', '/files/')).body.results
+  const at = all.find(({ uuid }) => uuid === uuids[1])?.datetime_uploaded ?? ''
+  const list = async (query: Record<string, string>) =>
+    uuidsOf(
+      (await rest<List>('GET', `/files/?${new URLSearchParams(query)}`)).body
+    )
+  expect(await list({ from: at })).toEqual([uuids[2]])
+  expect(await list({ to: at, limit: '1' })).toEqual([uuids[0]])
+  expect(
+    await list({ to: at, limit: '1', ordering: '-datetime_uploaded' })
+  ).toEqual([uuids[2]])
+})
+
+it('filters the list by stored and removed, and counts what it can hold', async () => {
   const temporary = await upload({ fields: { UPLOADCARE_STORE: '0' } })
   const removed = await upload()
   await rest('DELETE', `/files/${removed}/storage/`)
@@ -312,11 +338,23 @@ it('filters the list by stored and removed, and counts both', async () => {
 
   expect(await list('stored=false')).toMatchObject({
     total: 1,
-    totals: { removed: 1, stored: DEMO_FILES.length, unstored: 1 },
+    totals: { removed: 0, stored: 0, unstored: 1 },
     results: [{ uuid: temporary }]
   })
-  expect(uuidsOf(await list('removed=true'))).toEqual([removed])
+  expect(await list('removed=true')).toMatchObject({
+    totals: { removed: 1, stored: 0, unstored: 0 },
+    results: [{ uuid: removed }]
+  })
+  expect(await list('stored=1')).toMatchObject({
+    total: DEMO_FILES.length,
+    totals: { removed: 0, stored: DEMO_FILES.length, unstored: 0 }
+  })
   expect(uuidsOf(await list('stored=true'))).toEqual(DEMO_FILES)
+  expect(await list('removed=all')).toMatchObject({
+    total: DEMO_FILES.length + 2,
+    totals: { removed: 1, stored: DEMO_FILES.length, unstored: 1 }
+  })
+  expect((await list('removed=true&stored=true')).total).toBe(0)
 })
 
 it.each([

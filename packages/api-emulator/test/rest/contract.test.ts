@@ -77,6 +77,14 @@ beforeEach(() => {
 
 /** Sent as a body that isn't JSON. */
 const BROKEN = Symbol('{')
+/** The real project has deleted files; the emulator needs one. */
+const deleteFile = async () => {
+  if (!isReal)
+    await answer(new URL(`/files/${FILE}/storage/`, origin), {
+      method: 'DELETE',
+      headers: { authorization: AUTHORIZATION }
+    })
+}
 const NOT_FOUND = { detail: 'Not found.' }
 const PAGE_NOT_FOUND = '<h1>Page not found</h1>\n'
 const TOO_MANY = Array.from({ length: 51 }, (_, index) => `t${index}`)
@@ -137,6 +145,13 @@ it.each<[string, string, unknown, number, unknown]>([
   ],
   ['GET', `/files/${UNKNOWN}/tags/`, undefined, 404, NOT_FOUND],
   ['PUT', `/files/${UNKNOWN}/tags/`, { tags: [] }, 404, NOT_FOUND],
+  [
+    'PUT',
+    `/files/${UNKNOWN}/tags/`,
+    { tags: ['cat', ' '] },
+    400,
+    { tags: { 1: ['This field may not be blank.'] } }
+  ],
   [
     'PUT',
     `/files/${UNKNOWN}/tags/`,
@@ -382,6 +397,29 @@ it.each<[string, unknown, unknown]>([
     }
   ],
   ['', { is_image: 'yes' }, { is_image: 'Must be a boolean value.' }],
+  // Not given, just like a missing one.
+  ['', { is_image: null }, NO_CRITERION],
+  ['', { size: { gt: null } }, { size: NO_OPERATOR }],
+  ['', { datetime_uploaded: { lt: null } }, { datetime_uploaded: NO_OPERATOR }],
+  ['', { tags: { any: ['two words'] } }, { tags: { any: [`['${BAD_TAG}']`] } }],
+  [
+    '',
+    { tags: { any: ['x'.repeat(101)] } },
+    {
+      tags: {
+        any: { 0: ['Ensure this field has no more than 100 characters.'] }
+      }
+    }
+  ],
+  [
+    '',
+    { phrase: { metadata: 'value' }, exact: { 'metadata[key]': ['value'] } },
+    {
+      non_field_errors: [
+        "Fields cannot appear in both phrase and exact: ['metadata']."
+      ]
+    }
+  ],
   [
     '',
     { fuzziness: 'maybe', is_image: true },
@@ -541,8 +579,8 @@ describe('pages', () => {
       'total',
       'totals'
     ])
-    // `from` alone starts at the same file: rest-client drops `offset`.
-    const from = new URL(first.body.next).searchParams.get('from') ?? ''
+    // `from` alone starts at the same file, and so does the first file's date.
+    const from = first.body.results[0].datetime_uploaded
     const alone = await request(
       'GET',
       `/files/?limit=1&from=${encodeURIComponent(from)}`
@@ -550,6 +588,27 @@ describe('pages', () => {
     expect(alone.body.results[0].uuid === second.body.results[0].uuid).toBe(
       true
     )
+  })
+
+  it('counts only what a list can hold', async () => {
+    await deleteFile()
+    const countsOf = async (query: string) => {
+      const { totals } = (await request('GET', `/files/?limit=1${query}`)).body
+      return [totals.removed > 0, totals.stored > 0]
+    }
+    expect({
+      default: await countsOf(''),
+      all: await countsOf('&removed=all'),
+      removed: await countsOf('&removed=true'),
+      stored: await countsOf('&stored=1'),
+      unstored: await countsOf('&stored=false')
+    }).toEqual({
+      default: [false, true],
+      all: [true, true],
+      removed: [true, false],
+      stored: [false, true],
+      unstored: [false, false]
+    })
   })
 
   it('links search pages by offset, up to 1000 files', async () => {
@@ -595,12 +654,47 @@ describe('pages', () => {
   })
 })
 
-it('keeps the record of a deleted file, tags and metadata included', async () => {
-  if (!isReal)
-    await answer(new URL(`/files/${FILE}/storage/`, origin), {
-      method: 'DELETE',
-      headers: { authorization: AUTHORIZATION }
+it('finds a file by a part of any word of its name, or by its uuid alone', async () => {
+  if (!isReal) {
+    const body = new FormData()
+    body.set('UPLOADCARE_PUB_KEY', 'demopublickey')
+    body.set('file', new Blob(['x']), 'holiday.txt')
+    await answer('https://upload.uploadcare.com/base/', {
+      method: 'POST',
+      body
     })
+  }
+  const word = /(?<![a-z])[a-z]{6,15}(?![a-z])/i
+  const { body: list } = await request('GET', '/files/?limit=1000')
+  const file = list.results.find((each: { original_filename: string }) =>
+    word.test(each.original_filename)
+  )
+  const [whole = ''] = word.exec(file?.original_filename ?? '') ?? []
+  const part = whole.slice(1, 5)
+  const search = async (body: object) =>
+    (await request('POST', '/files/search/', body)).body
+  const named = await search({
+    phrase: { original_filename: `zqxjvkw ${part}` },
+    exact: { uuid: [file?.uuid] }
+  })
+  const alone = await search({ query: file?.uuid })
+  // Nothing about the file itself, in case this fails.
+  expect({
+    total: named.total,
+    marksTheWholeWord:
+      named.results[0]?.highlight.original_filename?.[0].includes(
+        `<em>${whole}</em>`
+      ),
+    alone: [alone.total, alone.next, alone.results[0]?.uuid === file?.uuid]
+  }).toEqual({
+    total: 1,
+    marksTheWholeWord: true,
+    alone: [1, null, true]
+  })
+})
+
+it('keeps the record of a deleted file, tags and metadata included', async () => {
+  await deleteFile()
   const { body } = await request('GET', '/files/?removed=true&limit=1')
   const uuid = body.results[0]?.uuid ?? ''
   const info = await request('GET', `/files/${uuid}/`)

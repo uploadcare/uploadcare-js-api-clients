@@ -26,8 +26,8 @@ export const baseRoutes: Route[] = [
         )
       }
 
-      const labels = labelsOf(request, form)
-      if (labels instanceof Response) return labels
+      const labelled = labelsOf(request, form)
+      if (labelled instanceof Response) return labelled
 
       const bytes = new Uint8Array(await part.arrayBuffer())
       const stored = store(sessionOf(request), {
@@ -36,10 +36,10 @@ export const baseRoutes: Route[] = [
         bytes,
         publicKey,
         isStored: storedBy(form.get('UPLOADCARE_STORE')),
-        ...labels
+        ...labelled.labels
       })
 
-      return Response.json({ file: stored.uuid })
+      return Response.json({ file: stored.uuid }, { headers: labelled.headers })
     }, 'UPLOADCARE_PUB_KEY')
   )
 ]

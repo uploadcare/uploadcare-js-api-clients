@@ -1,6 +1,5 @@
 import { isRecord } from '../../core/body.js'
 import { route, type Route } from '../../core/router.js'
-import type { FileRecord } from '../../state/store.js'
 import { normalizeTags, tagProblem, tooManyTags } from '../../state/tags.js'
 import {
   notFound,
@@ -19,7 +18,9 @@ import { isStrings, itemProblems, listProblem, typeName } from './validate.js'
  */
 const tagsIn = (field: string, value: unknown) => {
   if (!isStrings(value)) return restJson({ [field]: listProblem(value) }, 400)
-  const problem = itemProblems(value, tagProblem)
+  const problem = itemProblems(value, (tag) =>
+    tag.trim() ? tagProblem(tag) : 'This field may not be blank.'
+  )
   return problem === undefined
     ? normalizeTags(value)
     : restJson({ [field]: problem }, 400)
@@ -44,15 +45,6 @@ const fieldsOf = async (request: Request) => {
 const fileIn = ({ session, params, publicKey }: RestContext) =>
   recordOf(session, params.uuid ?? '', publicKey)
 
-const setTags = (file: FileRecord, next: string[]) => {
-  const previous = file.tags
-  const added = next.filter((tag) => !previous.includes(tag)).toSorted()
-  const deleted = previous.filter((tag) => !next.includes(tag)).toSorted()
-  // The same set in another order is no write.
-  if (added.length > 0 || deleted.length > 0) file.tags = next
-  return restJson({ tags: file.tags, added, deleted })
-}
-
 export const tagsRoutes: Route[] = [
   route(
     'GET',
@@ -70,7 +62,14 @@ export const tagsRoutes: Route[] = [
       const problem = tooManyTags(tags)
       if (problem !== undefined) return restJson({ tags: [problem] }, 400)
       const file = fileIn(context)
-      return file ? setTags(file, tags) : notFound()
+      if (!file) return notFound()
+      const previous = file.tags
+      file.tags = tags
+      return restJson({
+        tags,
+        added: tags.filter((tag) => !previous.includes(tag)).toSorted(),
+        deleted: previous.filter((tag) => !tags.includes(tag)).toSorted()
+      })
     })
   ),
   route(
@@ -79,19 +78,27 @@ export const tagsRoutes: Route[] = [
     rest(async (context) => {
       const body = await fieldsOf(context.request)
       if (body instanceof Response) return body
-      const { add = [], delete: remove = [] } = body
-      const added = tagsIn('add', add)
-      if (added instanceof Response) return added
-      const deleted = tagsIn('delete', remove)
-      if (deleted instanceof Response) return deleted
+      const toAdd = tagsIn('add', body.add === undefined ? [] : body.add)
+      if (toAdd instanceof Response) return toAdd
+      const toDelete = tagsIn(
+        'delete',
+        body.delete === undefined ? [] : body.delete
+      )
+      if (toDelete instanceof Response) return toDelete
       const file = fileIn(context)
       if (!file) return notFound()
-      const kept = file.tags.filter((tag) => !deleted.includes(tag))
-      const next = normalizeTags([...kept, ...added])
-      const problem = tooManyTags(next)
-      return problem === undefined
-        ? setTags(file, next)
-        : restError(400, problem)
+      const previous = file.tags
+      const kept = previous.filter((tag) => !toDelete.includes(tag))
+      const added = toAdd.filter((tag) => !kept.includes(tag))
+      const tags = [...kept, ...added]
+      const problem = tooManyTags(tags)
+      if (problem !== undefined) return restError(400, problem)
+      file.tags = tags
+      return restJson({
+        tags,
+        added,
+        deleted: previous.filter((tag) => toDelete.includes(tag))
+      })
     })
   )
 ]

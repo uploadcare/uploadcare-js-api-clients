@@ -7,7 +7,7 @@ import {
   type FileRecord,
   UUID
 } from '../../state/store.js'
-import { normalizeTags } from '../../state/tags.js'
+import { normalizeTags, tagProblem } from '../../state/tags.js'
 import {
   linkTo,
   microsecondsOf,
@@ -25,8 +25,8 @@ import {
 } from './validate.js'
 
 /**
- * `POST /files/search/`, by https://uploadcare.com/docs/file-search/. Full-text
- * matching is a plain substring search: every word of the text, in one field,
+ * `POST /files/search/`, by https://uploadcare.com/docs/file-search/. A full-text
+ * condition matches when any of its words is part of a word in the field,
  * whatever the case. `fuzziness` is accepted and changes nothing.
  */
 
@@ -94,65 +94,70 @@ const strings = (
   return value
 }
 
-/** `text` with every one of `words` in `<em>`, if it has them all. */
-const mark = (text: string, words: string[]) => {
-  const lower = text.toLowerCase()
-  if (!words.every((word) => lower.includes(word))) return undefined
-  let marked = ''
-  for (let index = 0; index < text.length;) {
-    const word = words.find((each) => lower.startsWith(each, index)) ?? ''
-    const end = index + (word.length || 1)
-    const part = text.slice(index, end)
-    marked += word ? `<em>${part}</em>` : part
-    index = end
-  }
-  return marked
+/**
+ * The words of a text: split at anything but letters and digits, between those
+ * two, and where the case goes up.
+ */
+const WORDS = /\p{Lu}*[^\P{L}\p{Lu}]+|\p{Lu}+|\p{N}+/gu
+
+/** `text` with the words that contain one of `parts` in `<em>`, if any does. */
+const mark = (text: string, parts: string[]) => {
+  const marked = text.replace(WORDS, (word) =>
+    parts.some((part) => word.toLowerCase().includes(part))
+      ? `<em>${word}</em>`
+      : word
+  )
+  return marked === text ? undefined : marked
 }
 
 const FULL_TEXT: Record<
   string,
-  (file: FileRecord, words: string[]) => Highlight | undefined
+  (file: FileRecord, parts: string[]) => Highlight | undefined
 > = {
-  original_filename: (file, words) => {
-    const marked = mark(file.name, words)
+  original_filename: (file, parts) => {
+    const marked = mark(file.name, parts)
     return marked === undefined ? undefined : { original_filename: [marked] }
   },
-  detected_mime_type: (file, words) => {
-    const marked = mark(file.mimeType, words)
+  detected_mime_type: (file, parts) => {
+    const marked = mark(file.mimeType, parts)
     return marked === undefined ? undefined : { detected_mime_type: [marked] }
   },
-  // Keys are searched too, but only values are highlighted.
-  metadata: (file, words) => {
-    const matched = Object.entries(file.metadata).filter(
-      ([key, value]) => mark(`${key} ${value}`, words) !== undefined
+  // Keys are searched and marked too.
+  metadata: (file, parts) => {
+    const marked = Object.entries(file.metadata).flatMap(
+      ([key, value]): [string, string][] =>
+        mark(`${key}:${value}`, parts) === undefined
+          ? []
+          : [[mark(key, parts) ?? key, mark(value, parts) ?? value]]
     )
-    return matched.length > 0
-      ? {
-          metadata: Object.fromEntries(
-            matched.map(([key, value]) => [key, mark(value, words) ?? value])
-          )
-        }
+    return marked.length > 0
+      ? { metadata: Object.fromEntries(marked) }
       : undefined
   }
 }
 
+/** Words under this length can't be found, and don't stop the others. */
+const MIN_LENGTH = 4
+
 /** `undefined` for a value too short to search for. */
-const wordsOf = (value: unknown) =>
-  typeof value === 'string' && value.trim().length >= 4
-    ? value.trim().toLowerCase().split(/\s+/)
+const partsOf = (value: unknown) =>
+  typeof value === 'string' && value.trim().length >= MIN_LENGTH
+    ? (value.match(WORDS) ?? [])
+        .filter((word) => word.length >= MIN_LENGTH)
+        .map((word) => word.toLowerCase())
     : undefined
 
 const TOO_SHORT = ['Must be at least 4 characters.']
 
-/** Whether `query` is the file's uuid, which also ranks it first. */
+/** Whether `query` is the file's uuid, which also makes it the best match. */
 const isUuidOf = (query: unknown, file: FileRecord) =>
   typeof query === 'string' && query.trim().toLowerCase() === file.uuid
 
 const parseQuery = (value: unknown): Condition => {
-  const words = wordsOf(value) ?? refuse('query', TOO_SHORT)
+  const parts = partsOf(value) ?? refuse('query', TOO_SHORT)
   return (file) => {
     const found = Object.values(FULL_TEXT).flatMap(
-      (search) => search(file, words) ?? []
+      (search) => search(file, parts) ?? []
     )
     return found.length > 0
       ? Object.assign({}, ...found)
@@ -165,8 +170,8 @@ const parsePhrase = (value: unknown): Condition | undefined => {
     ([field, text]) => {
       const search = Object.hasOwn(FULL_TEXT, field) && FULL_TEXT[field]
       if (!search) return []
-      const words = wordsOf(text) ?? refuse('phrase', { [field]: TOO_SHORT })
-      return [(file: FileRecord) => search(file, words)]
+      const parts = partsOf(text) ?? refuse('phrase', { [field]: TOO_SHORT })
+      return [(file: FileRecord) => search(file, parts)]
     }
   )
   if (searches.length === 0) return undefined
@@ -226,7 +231,7 @@ const parseRange = (
   const bounds = Object.entries(object(field, value)).flatMap(
     ([operator, bound]) => {
       const compare = Object.hasOwn(COMPARE, operator) && COMPARE[operator]
-      if (!compare) return []
+      if (!compare || bound === null) return []
       const limit = toNumber(bound)
       return Number.isNaN(limit)
         ? refuse(field, { [operator]: [problem] })
@@ -240,18 +245,21 @@ const parseRange = (
 
 const parseTags = (value: unknown): Condition => {
   const given = object('tags', value)
-  const list = (name: string) =>
-    normalizeTags(
-      strings(
-        given[name] ?? [],
-        (errors) => refuse('tags', { [name]: errors }),
-        {
-          max: 50,
-          problemOf: (tag) =>
-            tag.trim() ? undefined : 'This field may not be blank.'
-        }
-      )
-    )
+  const list = (name: string) => {
+    const fail = (errors: FieldErrors) => refuse('tags', { [name]: errors })
+    const tags = strings(given[name] ?? [], fail, {
+      max: 50,
+      problemOf: (tag) => {
+        if (!tag.trim()) return 'This field may not be blank.'
+        return tag.trim().length > 100
+          ? 'Ensure this field has no more than 100 characters.'
+          : undefined
+      }
+    })
+    const problem = tags.map(tagProblem).find(Boolean)
+    if (problem !== undefined) return fail([pythonList([problem])])
+    return normalizeTags(tags)
+  }
   const [any, all, none] = [list('any'), list('all'), list('none')]
   if (any.length + all.length + none.length === 0)
     refuse(
@@ -295,9 +303,12 @@ type Order = (a: FileRecord, b: FileRecord) => number
 
 const byText = (a: string, b: string) => Number(a > b) - Number(a < b)
 
-/** Every match scores the same but the file whose uuid `query` is. */
+/**
+ * `score` alone has the best match first. Every match scores the same here but
+ * the file whose uuid `query` is.
+ */
 const orders = (query: unknown): Record<string, Order> => ({
-  score: (a, b) => Number(isUuidOf(query, a)) - Number(isUuidOf(query, b)),
+  score: (a, b) => Number(isUuidOf(query, b)) - Number(isUuidOf(query, a)),
   datetime_uploaded: (a, b) => byText(a.datetimeUploaded, b.datetimeUploaded),
   size: (a, b) => a.size - b.size,
   original_filename: (a, b) => byText(a.name, b.name)
@@ -305,7 +316,7 @@ const orders = (query: unknown): Record<string, Order> => ({
 
 const parseSort = (body: Record<string, unknown>) => {
   const sort = strings(
-    body.sort ?? ['-score'],
+    body.sort ?? ['score'],
     (errors) => refuse('sort', errors),
     { min: 1, max: 4 }
   )
@@ -332,7 +343,7 @@ const parseSort = (body: Record<string, unknown>) => {
       const result = compare(a, b)
       if (result !== 0) return result
     }
-    return 0
+    return byText(a.uuid, b.uuid)
   }
 }
 
@@ -358,9 +369,12 @@ const parsePage = (query: URLSearchParams) => {
 }
 
 const parseConditions = (body: Record<string, unknown>) => {
-  const conditions = Object.entries(CONDITIONS).flatMap(([field, parse]) =>
-    body[field] === undefined ? [] : (parse(body[field]) ?? [])
-  )
+  const conditions = Object.entries(CONDITIONS).flatMap(([field, parse]) => {
+    const value = body[field]
+    const isGiven =
+      value !== undefined && !(field === 'is_image' && value === null)
+    return isGiven ? (parse(value) ?? []) : []
+  })
   if (conditions.length === 0)
     throw new InvalidSearch(
       nonField('At least one search criterion must be specified.')
@@ -368,7 +382,11 @@ const parseConditions = (body: Record<string, unknown>) => {
   const { phrase, exact } = body
   const both =
     isRecord(phrase) && isRecord(exact)
-      ? Object.keys(phrase).filter((field) => Object.hasOwn(exact, field))
+      ? Object.keys(FULL_TEXT).filter(
+          (field) =>
+            Object.hasOwn(phrase, field) &&
+            Object.keys(exact).some((key) => key.replace(/\[.*/, '') === field)
+        )
       : []
   if (both.length > 0)
     throw new InvalidSearch(
@@ -396,6 +414,19 @@ const searchFiles = async ({ request, session, publicKey }: RestContext) => {
     refuse('fuzziness', ['Must be a valid boolean.'])
   const order = parseSort(body)
 
+  // A uuid as the only criterion is looked up, not searched for.
+  const asked = typeof body.query === 'string' ? body.query.trim() : ''
+  const isAlone = UUID.test(asked) && conditions.length === 1 && offset === 0
+  const named = isAlone && fileOf(session, asked.toLowerCase(), publicKey)
+  if (named)
+    return restJson({
+      next: null,
+      previous: null,
+      total: 1,
+      per_page: limit,
+      results: [{ ...restFile(request, named), highlight: {} }]
+    })
+
   const matches = indexedFiles(session)
     .filter((file) => isVisibleTo(file, publicKey))
     .flatMap((file) => {
@@ -407,29 +438,25 @@ const searchFiles = async ({ request, session, publicKey }: RestContext) => {
     .toSorted((a, b) => order(a.file, b.file))
 
   const end = offset + limit
+  const page = matches.slice(offset, end)
+  // The index only says which files match; one deleted since is left out.
+  const results = page.flatMap(({ file: { uuid }, highlight }) => {
+    const current = fileOf(session, uuid, publicKey)
+    return current ? [{ ...restFile(request, current), highlight }] : []
+  })
+  const total = matches.length - (page.length - results.length)
   return restJson({
     next:
-      end < matches.length && end + limit <= 1000
+      end < total && end + limit <= 1000
         ? linkTo(request, { limit, offset: end })
         : null,
     previous:
       offset > 0
         ? linkTo(request, { limit, offset: Math.max(0, offset - limit) })
         : null,
-    total: matches.length,
+    total,
     per_page: limit,
-    results: matches.slice(offset, end).flatMap(({ file, highlight }) => {
-      // The index only says which files match; one deleted since is dropped.
-      const current = fileOf(session, file.uuid, publicKey)
-      return current
-        ? [
-            {
-              ...restFile(request, current),
-              highlight
-            }
-          ]
-        : []
-    })
+    results
   })
 }
 

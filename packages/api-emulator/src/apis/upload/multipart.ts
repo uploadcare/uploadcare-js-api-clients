@@ -124,8 +124,8 @@ export const multipartRoutes: Route[] = [
           'RequestParamRequiredError'
         )
 
-      const labels = labelsOf(request, fields)
-      if (labels instanceof Response) return labels
+      const labelled = labelsOf(request, fields)
+      if (labelled instanceof Response) return labelled
 
       const uuid = nextUuid(session)
       const partCount = Math.ceil(size / MULTIPART_CHUNK_SIZE)
@@ -134,7 +134,7 @@ export const multipartRoutes: Route[] = [
         name: filename,
         mimeType: contentType,
         isStored: storedBy(fields.get('UPLOADCARE_STORE') ?? null),
-        ...labels,
+        ...labelled.labels,
         publicKey,
         parts: Array.from({ length: partCount }, () => undefined)
       })
@@ -148,7 +148,7 @@ export const multipartRoutes: Route[] = [
           `${origin}/multipart/upload/${uuid}/original?partNumber=${index + 1}&uploadId=fake-upload-id`
       )
 
-      return Response.json({ uuid, parts })
+      return Response.json({ uuid, parts }, { headers: labelled.headers })
     }, 'UPLOADCARE_PUB_KEY')
   ),
   route(

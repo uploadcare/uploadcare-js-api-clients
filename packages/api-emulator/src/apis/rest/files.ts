@@ -1,6 +1,6 @@
 import { isRecord, jsonRecord } from '../../core/body.js'
 import { route, type Route } from '../../core/router.js'
-import { tooManyKeys } from '../../state/metadata.js'
+import { keepMetadata, warningHeader } from '../../state/metadata.js'
 import {
   fileOf,
   isVisibleTo,
@@ -25,11 +25,10 @@ import {
 
 /** Storing a deleted file brings it back. */
 const storeFile = (session: Session, file: FileRecord) => {
-  if (file.datetimeRemoved) {
-    session.removed.delete(file.uuid)
-    session.files.set(file.uuid, file)
-    file.datetimeRemoved = null
-  }
+  if (file.isStored) return
+  session.removed.delete(file.uuid)
+  session.files.set(file.uuid, file)
+  file.datetimeRemoved = null
   file.isStored = true
   file.datetimeStored = timestamp(session)
 }
@@ -39,6 +38,8 @@ const deleteFile = (session: Session, file: FileRecord) => {
   session.files.delete(file.uuid)
   session.removed.set(file.uuid, file)
   file.datetimeRemoved = timestamp(session)
+  file.isStored = false
+  file.datetimeStored = null
 }
 
 type Change = typeof storeFile
@@ -87,30 +88,42 @@ const limitOf = (value: string | null) =>
     ? Math.min(Number(value), 1000)
     : 100
 
+/**
+ * A filter of the list: `undefined` for files of both kinds, a string for the
+ * reason to refuse it.
+ */
+const filterOf = (query: URLSearchParams, name: string, fallback: string) => {
+  const value = (query.get(name) ?? fallback).toLowerCase()
+  if (value === '' || value === 'all') return undefined
+  if (value === '1' || value === 'true') return true
+  if (value === '0' || value === 'false') return false
+  return `"${name}" parameter should be "true" or "false".`
+}
+
 const listFiles = ({ request, session, publicKey }: RestContext) => {
   const query = new URL(request.url).searchParams
   const limit = limitOf(query.get('limit'))
   const ordering = query.get('ordering') ?? 'datetime_uploaded'
   const descending = ordering.startsWith('-')
-  const from = query.get('from')
-  const to = query.get('to')
-  const stored = query.get('stored')
   if (!/^-?datetime_uploaded$/.test(ordering))
     return restError(400, `ordering \`${ordering}\` is not supported`)
-  for (const name of ['stored', 'removed'])
-    if (!['true', 'false', null].includes(query.get(name)))
-      return restError(400, `"${name}" parameter should be "true" or "false".`)
+  const isRemoved = filterOf(query, 'removed', 'false')
+  if (typeof isRemoved === 'string') return restError(400, isRemoved)
+  const isStored = filterOf(query, 'stored', '')
+  if (typeof isStored === 'string') return restError(400, isStored)
+  const from = query.get('from')
+  const to = query.get('to')
   for (const bound of [from, to])
     if (bound !== null && Number.isNaN(microsecondsOf(bound)))
       return restError(400, `'${bound}' is not valid iso8601 datetime.`)
 
   const mine = (files: Map<string, FileRecord>) =>
     [...files.values()].filter((file) => isVisibleTo(file, publicKey))
-  const present = mine(session.files)
-  const removed = mine(session.removed)
-
-  const queried = (query.get('removed') === 'true' ? removed : present)
-    .filter((file) => stored === null || String(file.isStored) === stored)
+  // A deleted file isn't stored, so nothing is both.
+  const present = isRemoved === true ? [] : mine(session.files)
+  const removed = isRemoved === false ? [] : mine(session.removed)
+  const queried = [...present, ...removed]
+    .filter((file) => isStored === undefined || file.isStored === isStored)
     .toSorted(
       (a, b) =>
         (microsecondsOf(a.datetimeUploaded) -
@@ -118,48 +131,50 @@ const listFiles = ({ request, session, publicKey }: RestContext) => {
         (descending ? -1 : 1)
     )
 
-  /** Whether `file` is at `bound` or after it, in the order asked for. */
-  const reaches = (file: FileRecord, bound: string) => {
-    const distance =
-      microsecondsOf(file.datetimeUploaded) - microsecondsOf(bound)
-    return descending ? distance <= 0 : distance >= 0
-  }
-  // A page starts at `from`, or ends at `to`: how `next` and `previous` point
-  // at their page. Both count the file at the bound in.
-  let start = 0
-  if (from !== null) {
-    const first = queried.findIndex((file) => reaches(file, from))
-    start = first === -1 ? queried.length : first
-  } else if (to !== null) {
-    const last = queried.findIndex((file) => reaches(file, to))
-    start = Math.max(0, (last === -1 ? queried.length : last + 1) - limit)
-  }
-  const page = queried.slice(start, start + limit)
-  const following = queried[start + limit]
-  const preceding = queried[start - 1]
+  /** How far `file` comes after `bound`, in the order asked for. */
+  const distance = (file: FileRecord, bound: string) =>
+    (microsecondsOf(file.datetimeUploaded) - microsecondsOf(bound)) *
+    (descending ? -1 : 1)
+  // A page starts after `from`, or ends before `to`: neither counts the file at
+  // the bound in.
+  const count = (isBefore: (file: FileRecord) => boolean) =>
+    queried.filter(isBefore).length
+  const end = to === null ? undefined : count((file) => distance(file, to) < 0)
+  const start =
+    end === undefined
+      ? from === null
+        ? 0
+        : count((file) => distance(file, from) <= 0)
+      : Math.max(0, end - limit)
+  const page = queried.slice(start, end ?? start + limit)
 
   return restJson({
-    next: following
-      ? linkTo(request, {
-          limit,
-          from: following.datetimeUploaded,
-          to: undefined,
-          offset: 0
-        })
-      : null,
-    previous: preceding
-      ? linkTo(request, {
-          limit,
-          from: undefined,
-          to: preceding.datetimeUploaded,
-          offset: 0
-        })
-      : null,
+    next:
+      start + page.length < queried.length
+        ? linkTo(request, {
+            limit,
+            from: page.at(-1)?.datetimeUploaded,
+            to: undefined,
+            offset: 0
+          })
+        : null,
+    previous:
+      start > 0
+        ? linkTo(request, {
+            limit,
+            from: undefined,
+            to: page[0]?.datetimeUploaded ?? from ?? undefined,
+            offset: 0
+          })
+        : null,
     total: queried.length,
+    // Of the kinds of files the filters leave in, not of the whole project.
     totals: {
-      removed: removed.length,
-      stored: present.filter((file) => file.isStored).length,
-      unstored: present.filter((file) => !file.isStored).length
+      removed: isStored === true ? 0 : removed.length,
+      stored:
+        isStored === false ? 0 : present.filter((file) => file.isStored).length,
+      unstored:
+        isStored === true ? 0 : present.filter((file) => !file.isStored).length
     },
     per_page: limit,
     results: page.map((file) => restFile(request, file))
@@ -177,13 +192,9 @@ const copyFile = async ({ request, session, publicKey }: RestContext) => {
     return restError(400, 'Bad "source" parameter. Use UUID or CDN URL.')
   const original = fileOf(session, uuid, publicKey)
   if (!original) return notFound()
-  const metadata = Object.fromEntries(
-    Object.entries(isRecord(body.metadata) ? body.metadata : {}).map(
-      ([key, value]) => [key, String(value)]
-    )
+  const { metadata, warnings } = keepMetadata(
+    Object.entries(isRecord(body.metadata) ? body.metadata : {})
   )
-  const problem = tooManyKeys(metadata)
-  if (problem !== undefined) return restError(400, problem)
   const copy = store(session, {
     name: original.name,
     mimeType: original.mimeType,
@@ -206,7 +217,8 @@ const copyFile = async ({ request, session, publicKey }: RestContext) => {
         content_info: null
       }
     },
-    201
+    201,
+    warningHeader(warnings)
   )
 }
 

@@ -53,7 +53,11 @@ const found = async (body: object) =>
 
 it.each<[object, string[]]>([
   [{ query: 'photo' }, ['cat', 'dog']],
-  [{ query: 'photo holiday' }, ['cat']],
+  // Any of the words will do, and one under 4 characters finds nothing.
+  [{ query: 'photo canon nothing' }, ['cat', 'dog']],
+  [{ query: 'a photo' }, ['cat', 'dog']],
+  [{ query: 'a.pdf' }, []],
+  [{ phrase: { original_filename: 'holiday application' } }, ['cat']],
   [{ query: 'canon' }, ['cat']],
   [{ query: 'application' }, ['report']],
   [{ query: 'nothing' }, []],
@@ -98,18 +102,41 @@ it.each([
   expect((await rest('POST', '/files/search/', { body })).status).toBe(400)
 })
 
-it('puts the file whose uuid the query is first', async () => {
-  const other = await upload({ name: `${files.report}.jpg` })
-  expect(
-    (await search({ query: files.report })).results.map(({ uuid }) => uuid)
-  ).toEqual([files.report, other])
+it('answers the one file whose uuid the query is, even while the index lags', async () => {
+  resetSession().use('searchLag', { times: 1 })
+  const uuid = await upload()
+  await upload({ name: `${uuid}.jpg` })
+  expect(await search({ query: uuid })).toMatchObject({
+    total: 1,
+    next: null,
+    results: [{ uuid, highlight: {} }]
+  })
+  // With another criterion it is a query like any other, best match first.
+  await search({ is_image: true })
+  const { results } = await search({ query: uuid, is_image: true })
+  expect(results[0]?.uuid).toBe(uuid)
+})
+
+it('splits a name at its case and digits, too', async () => {
+  const uuid = await upload({ name: 'IMG2026summerParty.jpg' })
+  const highlightOf = async (query: string) =>
+    (await search({ query, tags: { none: ['x'] } })).results
+      .filter((file) => file.uuid === uuid)
+      .map(({ highlight }) => highlight)
+  expect(await highlightOf('part')).toEqual([
+    { original_filename: ['IMG2026summer<em>Party</em>.jpg'] }
+  ])
+  expect(await highlightOf('2026')).toEqual([
+    { original_filename: ['IMG<em>2026</em>summerParty.jpg'] }
+  ])
+  expect(await highlightOf('summerparty')).toEqual([])
 })
 
 it('highlights what a full-text condition matched, and nothing else', async () => {
   const { results } = await search({ query: 'photo', ...BY_DATE })
   expect(results.map(({ highlight }) => highlight)).toEqual([
     { original_filename: ['holiday-<em>photo</em>.jpg'] },
-    { original_filename: ['<em>Photo</em>grapher.jpg'] }
+    { original_filename: ['<em>Photographer</em>.jpg'] }
   ])
   expect(
     (await search({ phrase: { metadata: 'canon' } })).results
@@ -120,6 +147,12 @@ it('highlights what a full-text condition matched, and nothing else', async () =
     'highlight',
     {}
   )
+})
+
+it('sorts files that are equal by uuid', async () => {
+  const { results } = await search({ is_image: true })
+  const uuids = results.map(({ uuid }) => uuid)
+  expect(uuids).toEqual(uuids.toSorted())
 })
 
 it('sorts by several keys', async () => {
@@ -169,10 +202,11 @@ it('indexes at once by default, and lags for the searches a test asks for', asyn
   expect((await search(body)).results).toMatchObject([{ uuid }])
 })
 
-it('counts a deleted file while the index lags, so a page can be empty', async () => {
+it('leaves a deleted file out while the index lags, so a page can be empty', async () => {
   const session = resetSession()
   const first = await upload({ fields: { tags: 'x' } })
   const second = await upload({ fields: { tags: 'x' } })
+  await upload({ fields: { tags: 'x' } })
   session.use('searchLag')
   await rest('DELETE', `/files/${first}/storage/`)
   const body = { tags: { any: ['x'] }, ...BY_DATE }
@@ -183,8 +217,7 @@ it('counts a deleted file while the index lags, so a page can be empty', async (
     results: []
   })
   expect(await search(body, '?limit=1')).toMatchObject({
-    total: 1,
-    next: null,
+    total: 2,
     results: [{ uuid: second }]
   })
 })

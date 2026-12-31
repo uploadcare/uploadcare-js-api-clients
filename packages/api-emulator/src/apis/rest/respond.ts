@@ -19,8 +19,15 @@ const ACCEPTED =
   /application\/(vnd\.uploadcare-v0\.[1-7]\+json|json|\*)|\*\/\*/i
 const OLD_VERSION = /uploadcare-v0\.[1-6]\+json/i
 
-export const restJson = (body: unknown, status = 200) =>
-  Response.json(body, { status, headers: { 'content-type': MEDIA_TYPE } })
+export const restJson = (
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {}
+) =>
+  Response.json(body, {
+    status,
+    headers: { 'content-type': MEDIA_TYPE, ...headers }
+  })
 
 export const restError = (status: number, detail: string) =>
   restJson({ detail }, status)
@@ -145,7 +152,10 @@ export const restFile = (request: Request, file: FileRecord) => {
     content_info: fileInfo(file).content_info,
     metadata: file.metadata,
     tags: file.tags,
-    ...(searchParams.get('include') === 'appdata'
+    ...(searchParams
+      .get('include')
+      ?.split(/\s*,\s*/)
+      .includes('appdata')
       ? { appdata: file.appdata ?? {} }
       : {})
   }

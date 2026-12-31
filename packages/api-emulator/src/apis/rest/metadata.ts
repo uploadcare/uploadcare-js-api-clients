@@ -1,5 +1,5 @@
 import { route, type Route } from '../../core/router.js'
-import { tooManyKeys } from '../../state/metadata.js'
+import { MAX_KEYS } from '../../state/metadata.js'
 import {
   notFound,
   pageNotFound,
@@ -41,12 +41,17 @@ export const metadataRoutes: Route[] = [
     withFile(async (file, { request, params: { key = '' } }) => {
       if (!/^[\w.:-]+$/.test(key)) return pageNotFound()
       const value: unknown = await request.json().catch(() => undefined)
-      // A new object: `searchLag` keeps the old one.
-      const metadata = { ...file.metadata, [key]: String(value) }
-      const problem = problemOf(key, value) ?? tooManyKeys(metadata)
+      const isNew = !Object.hasOwn(file.metadata, key)
+      const isFull = isNew && Object.keys(file.metadata).length >= MAX_KEYS
+      const problem =
+        problemOf(key, value) ??
+        (isFull
+          ? `Number of metadata keys per file has been exceeded. The limit is ${MAX_KEYS}.`
+          : undefined)
       if (problem !== undefined) return restError(400, problem)
-      file.metadata = metadata
-      return restJson(value)
+      // A new object: `searchLag` keeps the old one.
+      file.metadata = { ...file.metadata, [key]: String(value) }
+      return restJson(value, isNew ? 201 : 200)
     })
   ),
   route(

@@ -92,8 +92,9 @@ export const fromUrlRoutes: Route[] = [
           'URLHostPrivateIPForbiddenError'
         )
 
-      const labels = labelsOf(request, params)
-      if (labels instanceof Response) return labels
+      const labelled = labelsOf(request, params)
+      if (labelled instanceof Response) return labelled
+      const { labels, headers } = labelled
 
       // The client's `fileName` option overrides the name the URL would
       // otherwise imply.
@@ -113,7 +114,11 @@ export const fromUrlRoutes: Route[] = [
         : undefined
       if (duplicate) {
         const file = session.files.get(duplicate)
-        if (file) return Response.json({ type: 'file_info', ...fileInfo(file) })
+        if (file)
+          return Response.json(
+            { type: 'file_info', ...fileInfo(file) },
+            { headers }
+          )
       }
 
       const host = hostOf(sourceUrl)
@@ -132,7 +137,7 @@ export const fromUrlRoutes: Route[] = [
 
       const token = nextUuid(session)
       session.fromUrlJobs.set(token, { uuid, done: 0 })
-      return Response.json({ type: 'token', token })
+      return Response.json({ type: 'token', token }, { headers })
     })
   ),
   route('GET', '/from_url/status/', ({ request }) => {

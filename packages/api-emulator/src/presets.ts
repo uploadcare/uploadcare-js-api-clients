@@ -63,8 +63,8 @@ export type PresetArgs = {
   /**
    * The search index lags: the next `times` (1) searches the API accepts see
    * the files, tags and metadata as they are now, not as they are by then. A
-   * file deleted in the meantime still counts, but isn't in `results`, so a page
-   * can be short or empty while `next` is set.
+   * file deleted in the meantime is left out of its page, which can be short or
+   * empty while `next` is set.
    */
   searchLag: { times?: number } | undefined
 }
