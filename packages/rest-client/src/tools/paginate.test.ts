@@ -282,7 +282,7 @@ describe('the options of the next page', () => {
     const pages = paginate(list)(options, {})
     await pages.next()
     await pages.next()
-    expect(seen[3]).toEqual(seen[1])
+    expect(seen[3]).toStrictEqual(seen[1])
     return seen[1]
   }
   const from = new Date(0)
@@ -295,7 +295,7 @@ describe('the options of the next page', () => {
         offset: 5,
         page: 1
       })
-    ).toEqual({ from, to: 'there', offset: 5, page: '2' })
+    ).toStrictEqual({ from, to: 'there', offset: 5, page: '2' })
   })
 
   it('should drop the position a walk began at when a link has one', async () => {
@@ -305,12 +305,12 @@ describe('the options of the next page', () => {
         offset: 5,
         stored: true
       })
-    ).toEqual({ to: 'b', stored: true })
+    ).toStrictEqual({ to: 'b', stored: true })
     expect(
       await pageOptionsAfter('https://example.com/?from=b&offset=1', {
         to: 'a',
         offset: 5
       })
-    ).toEqual({ from: 'b', offset: '1' })
+    ).toStrictEqual({ from: 'b', offset: '1' })
   })
 })

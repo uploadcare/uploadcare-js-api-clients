@@ -7,11 +7,15 @@ function constructPageOptions<Options>(pageUrl: string, options: Options) {
   // A link with a cursor says all about where its page is, so the position the
   // first page was asked for doesn't count any more.
   const hasCursor = url.searchParams.has('from') || url.searchParams.has('to')
-  const pageOptions: Options = {
-    ...options,
-    ...(hasCursor && { from: undefined, to: undefined, offset: undefined }),
-    ...searchParams
+  // Deleted, not set to `undefined`: a list may pass on every key it finds.
+  const rest = { ...options } as Options &
+    Partial<Record<'from' | 'to' | 'offset', unknown>>
+  if (hasCursor) {
+    delete rest.from
+    delete rest.to
+    delete rest.offset
   }
+  const pageOptions: Options = { ...rest, ...searchParams }
   return pageOptions
 }
 
