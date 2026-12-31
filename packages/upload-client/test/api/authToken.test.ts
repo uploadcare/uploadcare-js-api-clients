@@ -431,10 +431,9 @@ describeContract('authToken', () => {
     expect(groupInfo.id).toMatch(groupIdPattern(1))
   })
 
-  it('should authenticate the info requests a poller makes', async () => {
-    // uploadDirect = base + isReadyPoll(info). The upload alone would pass with
-    // an unauthenticated poll, so this only completes if `/info/` carried the
-    // token as well.
+  it('should wait for a direct upload with a token', async () => {
+    // uploadDirect = base + isReadyPoll(info). It proves nothing about the
+    // token on `/info/`, which answers without one too.
     const file = await uploadDirect(fileToUpload.data, {
       ...settings,
       authToken: mintToken()
@@ -443,10 +442,10 @@ describeContract('authToken', () => {
     expect(file.uuid).toMatch(UUID)
   })
 
-  it('should authenticate multipart start and complete, and leave the parts bare', async () => {
+  it('should authenticate multipart start, and leave the parts bare', async () => {
     // Part uploads go to presigned storage URLs, which reject a request
     // carrying an `Authorization` header of their own, so completing proves
-    // both halves of that: start/complete authenticated, parts not.
+    // both halves of that: start authenticated, parts not.
     const file = await uploadMultipart(factory.file(12).data, {
       ...settings,
       authToken: mintToken()
