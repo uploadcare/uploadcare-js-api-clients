@@ -532,9 +532,13 @@ otherwise 401 `AccessTokenInvalidError`/`AccessTokenExpiredError`;
 `uc.restrictions.scope` items must start with `/` (401) and match the request
 path, exactly or as a `/*` prefix (403 `ScopeForbiddenError`);
 `uc.restrictions.limits.operations` is counted per token, per session (403
-`OperationsLimitExceededError`). Unprotected routes (`/from_url/status/`, the
-part `PUT`, CDN, telemetry) ignore the header. Verification uses WebCrypto,
-which is why the package needs Node 20+.
+`OperationsLimitExceededError`), by the
+[docs' table](https://uploadcare.com/docs/api/upload/authentication/#jwt-scope):
+one for every file sent to `/base/`, one for a `/multipart/start/`, `/from_url/`
+or derivative POST, none for anything else or for a request that is refused.
+Unprotected routes (`/from_url/status/`, the part `PUT`, CDN, telemetry) ignore
+the header. Verification uses WebCrypto, which is why the package needs Node
+20+.
 
 ## The spec is the authority
 

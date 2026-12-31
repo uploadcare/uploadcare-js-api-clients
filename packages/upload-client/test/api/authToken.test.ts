@@ -251,6 +251,18 @@ describeContract('authToken', () => {
     expect(error?.code).toBe('OperationsLimitExceededError')
   })
 
+  it('should spend one operation on a file, and none on waiting for it', async () => {
+    const authToken = mintToken({
+      lifetime: 60_000,
+      operations: 1,
+      tokenId: 'one-upload-file'
+    })
+
+    const file = await uploadFile(fileToUpload.data, { ...settings, authToken })
+
+    expect(file.uuid).toMatch(UUID)
+  })
+
   it('should refuse a spent limit without a way to get another token', async () => {
     // A resolver that keeps handing back the same spent token: the retry
     // happens, and fails the same way, which is the end of it.

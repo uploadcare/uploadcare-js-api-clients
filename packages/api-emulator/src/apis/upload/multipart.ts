@@ -1,7 +1,7 @@
 import { bodyFields, storedBy } from '../../core/body.js'
 import { apiError, dropConnection } from '../../core/responses.js'
 import { route, type Route } from '../../core/router.js'
-import { protect } from './auth.js'
+import { protect, spendOperations } from './auth.js'
 import {
   fileInfo,
   nextUuid,
@@ -121,6 +121,9 @@ export const multipartRoutes: Route[] = [
           'content_type is required.',
           'RequestParamRequiredError'
         )
+
+      const exhausted = spendOperations(request)
+      if (exhausted) return exhausted
 
       const uuid = nextUuid(session)
       const partCount = Math.ceil(size / MULTIPART_CHUNK_SIZE)

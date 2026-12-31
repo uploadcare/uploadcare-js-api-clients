@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  DEMO_IMAGE_UUID,
   mintAuthToken,
   resetSession,
   SIGNED_UPLOADS_SECRET_KEY
@@ -174,6 +175,123 @@ it('spends `limits.operations`, then refuses', async () => {
     'OperationsLimitExceededError',
     'The operation limit of the token is exhausted.'
   )
+})
+
+const limitedTo = (operations: number) =>
+  token({ uc: { restrictions: { limits: { operations } } } })
+const expectSpent = async (limited: string) =>
+  expectRejected(
+    await bearer(limited),
+    403,
+    'OperationsLimitExceededError',
+    'The operation limit of the token is exhausted.'
+  )
+const send = (
+  limited: string,
+  method: string,
+  path: string,
+  body: BodyInit | null = null
+) =>
+  call(
+    `https://upload.uploadcare.com${path}`,
+    { method, body, headers: { authorization: `Bearer ${limited}` } },
+    { offSpec: 'only what the request costs is asserted here' }
+  )
+const form = (fields: Record<string, string>) => {
+  const data = new FormData()
+  for (const [name, value] of Object.entries(fields)) data.set(name, value)
+  return data
+}
+const start = (size = '10000000') =>
+  form({ filename: 'a.bin', size, content_type: 'application/octet-stream' })
+const FROM_URL = '/from_url/?source_url=https://ucarecdn.com/a.jpg'
+const picture = { prompt: 'a cat', filename: 'a.png', aspect_ratio: [1, 1] }
+
+describe('what `limits.operations` counts', () => {
+  it.each<[string, string, BodyInit | null]>([
+    ['POST', '/multipart/start/', start()],
+    ['POST', FROM_URL, null],
+    ['POST', '/derivative/image/generate/', JSON.stringify(picture)],
+    [
+      'POST',
+      '/derivative/image/edit/',
+      JSON.stringify({ ...picture, source: DEMO_IMAGE_UUID })
+    ]
+  ])('one for %s %s', async (method, path, body) => {
+    const limited = limitedTo(1)
+    expect((await send(limited, method, path, body)).status).toBe(200)
+    await expectSpent(limited)
+  })
+
+  it('one for every file of a direct upload, or none if they are too many', async () => {
+    const files = form({})
+    files.set('file', new Blob(['1']), 'a')
+    files.set('other', new Blob(['2']), 'b')
+
+    const short = limitedTo(1)
+    expect((await send(short, 'POST', '/base/', files)).status).toBe(403)
+    await expectUploaded(await bearer(short))
+
+    const enough = limitedTo(2)
+    expect((await send(enough, 'POST', '/base/', files)).status).toBe(200)
+    await expectSpent(enough)
+  })
+
+  it('none for a group, a read, or the end of a multipart upload', async () => {
+    const limited = limitedTo(2)
+    const started = await send(limited, 'POST', '/multipart/start/', start())
+    const { uuid, parts } = (await started.json()) as {
+      uuid: string
+      parts: string[]
+    }
+    for (const part of parts) await call(part, { method: 'PUT', body: 'x' })
+
+    const group = await send(
+      limited,
+      'POST',
+      '/group/',
+      form({ 'files[0]': DEMO_IMAGE_UUID })
+    )
+    const { id } = (await group.json()) as { id: string }
+    const free = [
+      await send(limited, 'POST', '/multipart/complete/', form({ uuid })),
+      await send(limited, 'GET', `/info/?file_id=${uuid}`),
+      await send(limited, 'GET', `/group/info/?group_id=${id}`)
+    ]
+    expect([group, ...free].map(({ status }) => status)).toEqual([
+      200, 200, 200, 200
+    ])
+
+    await expectUploaded(await bearer(limited))
+    await expectSpent(limited)
+  })
+
+  it('none for polling a derivative', async () => {
+    const limited = limitedTo(2)
+    const job = await send(
+      limited,
+      'POST',
+      '/derivative/image/generate/',
+      JSON.stringify(picture)
+    )
+    const { job_id } = (await job.json()) as { job_id: string }
+    const poll = `/derivative/status/?job_id=${job_id}`
+    for (let polls = 0; polls < 3; polls += 1)
+      expect((await send(limited, 'GET', poll)).status).toBe(200)
+    await expectUploaded(await bearer(limited))
+  })
+
+  it('none for a request that is refused', async () => {
+    const limited = limitedTo(1)
+    const refused = [
+      await send(limited, 'POST', '/base/', form({})),
+      await send(limited, 'POST', '/multipart/start/', start('1')),
+      await send(limited, 'POST', '/from_url/'),
+      await send(limited, 'POST', '/derivative/image/edit/', '{}')
+    ]
+    expect(refused.map(({ status }) => status)).toEqual([400, 400, 400, 400])
+    await expectUploaded(await bearer(limited))
+  })
 })
 
 it('refuses a Bearer token sent with `signature`', async () => {

@@ -1,7 +1,7 @@
 import { storedBy } from '../../core/body.js'
 import { apiError } from '../../core/responses.js'
 import { route, type Route } from '../../core/router.js'
-import { protect } from './auth.js'
+import { protect, spendOperations } from './auth.js'
 import { sessionOf, store } from '../../state/store.js'
 
 /**
@@ -24,6 +24,10 @@ export const baseRoutes: Route[] = [
           'FilesRequiredError'
         )
       }
+
+      const files = [...form.values()].filter((value) => value instanceof File)
+      const exhausted = spendOperations(request, files.length)
+      if (exhausted) return exhausted
 
       const bytes = new Uint8Array(await part.arrayBuffer())
       const stored = store(sessionOf(request), {

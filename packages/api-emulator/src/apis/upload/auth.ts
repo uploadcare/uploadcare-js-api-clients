@@ -158,8 +158,8 @@ type Claims = {
 
 /**
  * The Upload API's Bearer-token rules, as far as an emulator can go: signature,
- * expiry, scope and the operation allowance. Checked for real — HS256 keyed
- * with `sha256(SIGNED_UPLOADS_SECRET_KEY)`, as `generateAuthToken` mints them —
+ * expiry and scope ({@link spendOperations} has the limit). Checked for real —
+ * HS256 keyed with `sha256(SIGNED_UPLOADS_SECRET_KEY)`, as `generateAuthToken` mints them —
  * rather than recognising canned token strings, so `upload-client`'s
  * `authToken.test.ts` says the same thing against the emulator and against
  * production. The header's `alg` must be `HS256`. WebCrypto, not `node:crypto`,
@@ -169,12 +169,10 @@ type Claims = {
  * `uc.restrictions.scope` items match: exactly, or as a prefix when they end in
  * `/*`. A scope item not starting with `/` (a bare `*`, say) makes the whole
  * token invalid rather than simply matching nothing, as the API does.
- * Operations are counted per token, per session.
  */
 const verifyAuthToken = async (
   token: string,
-  path: string,
-  session: Session
+  path: string
 ): Promise<Rejection | undefined> => {
   const [header, payload, signature, extra] = token.split('.')
   if (!header || !payload || !signature || extra !== undefined)
@@ -209,7 +207,7 @@ const verifyAuthToken = async (
   if (claims.exp + CLOCK_LEEWAY_SECONDS < Date.now() / 1000)
     return [401, 'Expired token.', 'AccessTokenExpiredError']
 
-  const { scope, limits } = claims.uc?.restrictions ?? {}
+  const scope = claims.uc?.restrictions?.scope
   if (Array.isArray(scope)) {
     const items = scope.map(String)
     if (items.some((item) => !item.startsWith('/')))
@@ -225,18 +223,37 @@ const verifyAuthToken = async (
       ]
   }
 
-  const operations = limits?.operations
-  if (typeof operations === 'number') {
-    const spent = (session.tokenOperations.get(token) ?? 0) + 1
-    session.tokenOperations.set(token, spent)
-    if (spent > operations)
-      return [
-        403,
-        'The operation limit of the token is exhausted.',
-        'OperationsLimitExceededError'
-      ]
-  }
+  return undefined
+}
 
+/**
+ * Takes `count` operations off the limit of the request's Bearer token, or
+ * answers the refusal when they are more than it has left. For a route behind
+ * {@link protect}, which has verified the token, to call right before it saves a
+ * file or starts a job: a request refused earlier costs nothing.
+ *
+ * The routes that call it are the ones with a price in the table at
+ * https://uploadcare.com/docs/api/upload/authentication/#jwt-scope. The rest are
+ * free: `/group/` by that table, `/info/`, `/group/info/`,
+ * `/multipart/complete/` and `/derivative/status/` for not being in it.
+ */
+export const spendOperations = (request: Request, count = 1) => {
+  const token = request.headers.get('authorization')?.slice('Bearer '.length)
+  if (!token) return undefined
+  const claims = (decodeSegment(token.split('.')[1] ?? '') ?? {}) as Claims
+  const limit = claims.uc?.restrictions?.limits?.operations
+  if (typeof limit !== 'number') return undefined
+
+  const { tokenOperations } = sessionOf(request)
+  const spent = (tokenOperations.get(token) ?? 0) + count
+  if (spent > limit)
+    return apiError(
+      request,
+      403,
+      'The operation limit of the token is exhausted.',
+      'OperationsLimitExceededError'
+    )
+  tokenOperations.set(token, spent)
   return undefined
 }
 
@@ -281,8 +298,7 @@ const authorize = async (
     const { pathname } = new URL(request.url)
     const rejection = await verifyAuthToken(
       authorization.slice('Bearer '.length),
-      pathname.endsWith('/') ? pathname : `${pathname}/`,
-      sessionOf(request)
+      pathname.endsWith('/') ? pathname : `${pathname}/`
     )
     return rejection && apiError(request, ...rejection)
   }

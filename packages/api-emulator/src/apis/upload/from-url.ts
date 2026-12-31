@@ -1,7 +1,7 @@
 import { storedBy } from '../../core/body.js'
 import { apiError } from '../../core/responses.js'
 import { route, type Route } from '../../core/router.js'
-import { protect } from './auth.js'
+import { protect, spendOperations } from './auth.js'
 import {
   fileInfo,
   nextUuid,
@@ -90,6 +90,9 @@ export const fromUrlRoutes: Route[] = [
           'Only public IPs are allowed.',
           'URLHostPrivateIPForbiddenError'
         )
+
+      const exhausted = spendOperations(request)
+      if (exhausted) return exhausted
 
       // The client's `fileName` option overrides the name the URL would
       // otherwise imply.
