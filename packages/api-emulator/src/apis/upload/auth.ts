@@ -257,7 +257,8 @@ type Gate = (
  *    token, so either one arriving means something leaked.
  * 2. The public-key check.
  * 3. No token for a project with Signed Uploads on (the `signedUploads` preset):
- *    `SignatureRequiredError`.
+ *    `SignatureRequiredError`, or a 401 on the derivative endpoints, which take
+ *    nothing but a token.
  *
  * The other routes ({@link identify}'s, `/from_url/status/`, CDN, telemetry) never
  * get here, so they ignore `Authorization` the way the Upload API does. The part
@@ -298,13 +299,19 @@ const authorize: Gate = async (request, field, paramName) => {
   if (refusal) return refusal
 
   const { signedUploads } = session
-  if (signedUploads === true || signedUploads.has(publicKey ?? ''))
+  if (signedUploads === true || signedUploads.has(publicKey ?? '')) {
+    if (new URL(request.url).pathname.startsWith('/derivative/'))
+      return apiError(
+        request,
+        ...invalid('Authorization must be `Bearer <token>`')
+      )
     return apiError(
       request,
       400,
       '`signature` is required.',
       'SignatureRequiredError'
     )
+  }
   return undefined
 }
 

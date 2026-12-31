@@ -201,7 +201,11 @@ describe('which endpoints check a token', () => {
     expect(await errorCodeOf('POST', path, scopedTo('/other/'))).toBe(
       'ScopeForbiddenError'
     )
-    expect(await errorCodeOf('POST', path)).toBe('SignatureRequiredError')
+    expect(await errorCodeOf('POST', path)).toBe(
+      path.startsWith('/derivative/')
+        ? 'AccessTokenInvalidError'
+        : 'SignatureRequiredError'
+    )
     // Past the token: refused for the empty request, or not at all.
     expect(await errorCodeOf('POST', path, scopedTo(path))).not.toMatch(
       /Scope|Signature|AccessToken/
