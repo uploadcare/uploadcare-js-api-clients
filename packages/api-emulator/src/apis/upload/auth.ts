@@ -31,6 +31,10 @@ const ALLOWED_PUBLIC_KEYS = [
   'secret_public_key'
 ]
 
+/** Whether `publicKey` is one of the projects `session` knows. */
+export const isKnownPublicKey = (session: Session, publicKey: string) =>
+  ALLOWED_PUBLIC_KEYS.includes(publicKey) || session.publicKeys.has(publicKey)
+
 /**
  * The Upload API checks the public key before it looks at anything else in the
  * request, so an unrelated 404 never masks a missing or invalid key.
@@ -49,10 +53,7 @@ const requirePublicKey = (
       `${paramName} is required.`,
       'ProjectPublicKeyRequiredError'
     )
-  if (
-    !ALLOWED_PUBLIC_KEYS.includes(publicKey) &&
-    !session.publicKeys.has(publicKey)
-  )
+  if (!isKnownPublicKey(session, publicKey))
     // schema: publicKeyInvalidError / uploadcarePublicKeyInvalidError
     return apiError(
       request,

@@ -2,7 +2,7 @@ import { once } from 'node:events'
 import { connect } from 'node:net'
 import { format } from 'node:util'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
-import { resetSession, SESSION_HEADER } from '../src/index.js'
+import { DEMO_IMAGE_UUID, resetSession, SESSION_HEADER } from '../src/index.js'
 import { createEmulatorServer } from '../src/listen.js'
 
 // No real route throws, which is exactly why the listener needs a net; a
@@ -52,6 +52,25 @@ it('allows any origin, because every consumer is cross-origin', async () => {
   )
   expect(response.headers.get('access-control-allow-origin')).toBe('*')
   expect(response.headers.get('access-control-expose-headers')).toBe('*')
+})
+
+it('answers the REST API on its own origin, PATCH preflight included', async () => {
+  const url = `${server.origin}/files/${DEMO_IMAGE_UUID}/`
+  const preflight = await fetch(`${url}tags/`, {
+    method: 'OPTIONS',
+    headers: { 'access-control-request-method': 'PATCH' }
+  })
+  expect(preflight.headers.get('access-control-allow-methods')).toContain(
+    'PATCH'
+  )
+
+  const response = await fetch(url, {
+    headers: {
+      accept: 'application/vnd.uploadcare-v0.7+json',
+      authorization: 'Uploadcare.Simple demopublickey:secret'
+    }
+  })
+  expect(await response.json()).toMatchObject({ uuid: DEMO_IMAGE_UUID, url })
 })
 
 it('answers a CORS preflight, including the session header', async () => {

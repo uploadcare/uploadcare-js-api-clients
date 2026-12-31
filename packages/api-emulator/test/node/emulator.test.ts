@@ -69,6 +69,25 @@ it('fails an Uploadcare path it has no route for, naming it', async () => {
   ])
 })
 
+it('answers the REST API for an uploaded file, and says what it lacks', async () => {
+  const uuid = await upload(new Uint8Array([1]))
+  const headers = {
+    accept: 'application/vnd.uploadcare-v0.7+json',
+    authorization: 'Uploadcare.Simple demopublickey:secret'
+  }
+
+  const info = await fetch(`https://api.uploadcare.com/files/${uuid}/`, {
+    headers
+  })
+  expect(await info.json()).toMatchObject({ uuid, size: 1 })
+  expect(
+    await sendNode('GET', 'https://api.uploadcare.com/webhooks/')
+  ).toMatchObject({
+    status: 501,
+    body: expect.stringContaining('does not implement GET')
+  })
+})
+
 // A DOM test environment's fetch (happy-dom) or XHR (jsdom) goes out over
 // node:http(s) and enforces CORS: it preflights, then checks the answer.
 it('answers a CORS preflight and lets any origin read its answers', async () => {

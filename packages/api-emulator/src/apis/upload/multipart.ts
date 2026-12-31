@@ -2,6 +2,7 @@ import { bodyFields, storedBy } from '../../core/body.js'
 import { apiError, dropConnection } from '../../core/responses.js'
 import { route, type Route } from '../../core/router.js'
 import { protect } from './auth.js'
+import { labelsOf } from './labels.js'
 import {
   fileInfo,
   nextUuid,
@@ -122,6 +123,9 @@ export const multipartRoutes: Route[] = [
           'RequestParamRequiredError'
         )
 
+      const labels = labelsOf(request, fields)
+      if (labels instanceof Response) return labels
+
       const uuid = nextUuid(session)
       const partCount = Math.ceil(size / MULTIPART_CHUNK_SIZE)
       session.multipart.set(uuid, {
@@ -129,6 +133,7 @@ export const multipartRoutes: Route[] = [
         name: filename,
         mimeType: contentType,
         isStored: storedBy(fields.get('UPLOADCARE_STORE') ?? null),
+        ...labels,
         parts: Array.from({ length: partCount }, () => undefined)
       })
 
@@ -197,7 +202,9 @@ export const multipartRoutes: Route[] = [
           name: upload.name,
           mimeType: upload.mimeType,
           bytes,
-          isStored: upload.isStored
+          isStored: upload.isStored,
+          metadata: upload.metadata,
+          tags: upload.tags
         },
         uuid
       )

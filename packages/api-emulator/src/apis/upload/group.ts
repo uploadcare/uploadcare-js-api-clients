@@ -7,8 +7,7 @@ import {
   nextUuid,
   sessionOf,
   type GroupMember,
-  type Session,
-  type StoredFile
+  type Session
 } from '../../state/store.js'
 
 /**
@@ -44,13 +43,14 @@ const parseMember = (raw: string): GroupMember | undefined => {
 }
 
 /** What a `<uuid>~N` group reference member reports as. */
-const stubFile = (uuid: string): StoredFile => ({
+const stubFile = (uuid: string): Parameters<typeof fileInfo>[0] => ({
   uuid,
   name: uuid,
   size: 0,
   mimeType: 'application/octet-stream',
   bytes: new Uint8Array(),
-  isStored: false
+  isStored: false,
+  metadata: {}
 })
 
 /**
@@ -80,10 +80,15 @@ const groupEnvelope = (
   files_count: members.length,
   cdn_url: `https://ucarecdn.com/${id}/`,
   url: `https://api.uploadcare.com/groups/${id}/`,
-  files: members.map(({ uuid, effects }) => ({
-    ...fileInfo(session.files.get(uuid) ?? stubFile(uuid)),
-    default_effects: effects
-  }))
+  // A deleted file leaves a `null` behind, as the spec says.
+  files: members.map(({ uuid, effects }) =>
+    session.removed.has(uuid)
+      ? null
+      : {
+          ...fileInfo(session.files.get(uuid) ?? stubFile(uuid)),
+          default_effects: effects
+        }
+  )
 })
 
 export const groupRoutes: Route[] = [

@@ -1,0 +1,25 @@
+import { apiError } from '../../core/responses.js'
+import { normalizeTags, tagsProblem } from '../../state/tags.js'
+
+/**
+ * The `metadata[<key>]` and `tags` (comma-separated) fields of an upload, or
+ * the answer that refuses them. Metadata is kept as sent, without the API's
+ * limits on it.
+ */
+export const labelsOf = (
+  request: Request,
+  fields: Iterable<[string, FormDataEntryValue]>
+) => {
+  const metadata: Record<string, string> = {}
+  let tags: string[] = []
+  for (const [name, value] of fields) {
+    if (typeof value !== 'string') continue
+    const key = /^metadata\[(.+)\]$/.exec(name)?.[1]
+    if (key !== undefined) metadata[key] = value
+    if (name === 'tags') tags = normalizeTags(value.split(','))
+  }
+  const problem = tagsProblem(tags)
+  return problem === undefined
+    ? { metadata, tags }
+    : apiError(request, 400, problem, 'UploadViewsError')
+}

@@ -5,7 +5,7 @@ import {
   type ServerResponse
 } from 'node:http'
 import { Server as TlsServer } from 'node:https'
-import { handle } from './index.js'
+import { handleOnAnyHost } from './handle.js'
 
 export type EmulatorServerOptions = {
   /** 0, the default, takes whatever port is free. */
@@ -94,7 +94,7 @@ export const createEmulatorServer = async (
         .writeHead(204, {
           'access-control-allow-origin': '*',
           'access-control-allow-methods':
-            'GET, POST, PUT, DELETE, HEAD, OPTIONS',
+            'GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS',
           'access-control-allow-headers':
             request.headers['access-control-request-headers'] ?? '*',
           'access-control-max-age': '86400'
@@ -142,7 +142,7 @@ export const createEmulatorServer = async (
       headers: headersOf(request),
       body
     })
-    const answer = await handle(webRequest)
+    const answer = await handleOnAnyHost(webRequest)
     if (request.aborted) return
 
     // `Response.error()` — see `dropConnection` (core/responses.ts).

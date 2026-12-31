@@ -1,0 +1,126 @@
+import type { RouteContext, RouteHandler } from '../../core/router.js'
+import {
+  fileInfo,
+  sanitize,
+  type Session,
+  sessionOf,
+  type StoredFile
+} from '../../state/store.js'
+import { isKnownPublicKey } from '../upload/auth.js'
+
+export const REST_HOST = 'api.uploadcare.com'
+
+/** The version the emulator speaks: asked for in `Accept`, sent back as is. */
+const MEDIA_TYPE = 'application/vnd.uploadcare-v0.7+json'
+
+export const restJson = (body: unknown, status = 200) =>
+  Response.json(body, { status, headers: { 'content-type': MEDIA_TYPE } })
+
+export const restError = (status: number, detail: string) =>
+  restJson({ detail }, status)
+
+export const notFound = () => restError(404, 'Not found.')
+
+export const restNotImplemented = (request: Request) =>
+  restError(
+    501,
+    `@uploadcare/api-emulator does not implement ${request.method} ${request.url}`
+  )
+
+/**
+ * The public key of an `Authorization` header, or why it is refused. The
+ * sentences are the real API's. Neither the secret key nor the signature is
+ * checked: the emulator has no secret to check them against.
+ */
+const authenticate = (
+  request: Request,
+  session: Session
+): { publicKey: string } | { refusal: string } => {
+  const header = request.headers.get('authorization') ?? ''
+  const [, credentials] = /^uploadcare(?:\.simple)?(?: +(.*))?$/i.exec(
+    header
+  ) ?? [undefined, null]
+  if (credentials === null)
+    return { refusal: 'Authentication credentials were not provided.' }
+  if (!credentials?.includes(':'))
+    return { refusal: 'Incorrect authentication credentials.' }
+  const publicKey = credentials.slice(0, credentials.indexOf(':'))
+  return isKnownPublicKey(session, publicKey)
+    ? { publicKey }
+    : { refusal: `Public key ${publicKey} not found.` }
+}
+
+export type RestContext = RouteContext & {
+  session: Session
+  publicKey: string
+}
+
+/** Puts the REST API's gate in front of `handler`: slash, key, version. */
+export const rest =
+  (
+    handler: (context: RestContext) => Response | Promise<Response>
+  ): RouteHandler =>
+  (context) => {
+    const { request } = context
+    // Unlike the Upload API, this one insists on the trailing slash.
+    if (!new URL(request.url).pathname.endsWith('/'))
+      return new Response('<h1>Page not found</h1>', {
+        status: 404,
+        headers: { 'content-type': 'text/html; charset=utf-8' }
+      })
+    const session = sessionOf(request)
+    const auth = authenticate(request, session)
+    if ('refusal' in auth) return restError(401, auth.refusal)
+    if (!request.headers.get('accept')?.includes(MEDIA_TYPE))
+      return restError(
+        406,
+        'Incorrect Accept header provided. Make sure to specify API version. Refer to REST API docs for details.'
+      )
+    return handler({ ...context, session, publicKey: auth.publicKey })
+  }
+
+/** `file` as every REST endpoint answers it. */
+export const restFile = (request: Request, file: StoredFile) => {
+  const { origin, searchParams } = new URL(request.url)
+  return {
+    datetime_removed: file.datetimeRemoved,
+    datetime_stored: file.datetimeStored,
+    datetime_uploaded: file.datetimeUploaded,
+    is_image: Boolean(file.image),
+    is_ready: true,
+    mime_type: file.mimeType,
+    original_file_url: file.datetimeRemoved
+      ? null
+      : `https://ucarecdn.com/${file.uuid}/${sanitize(file.name)}`,
+    original_filename: file.name,
+    size: file.size,
+    url: `${origin}/files/${file.uuid}/`,
+    uuid: file.uuid,
+    variations: null,
+    content_info: fileInfo(file).content_info,
+    metadata: file.metadata,
+    tags: file.tags,
+    ...(searchParams.get('include') === 'appdata'
+      ? { appdata: file.appdata }
+      : {})
+  }
+}
+
+/** The request's own URL with some query parameters changed, for paging. */
+export const linkTo = (
+  request: Request,
+  params: Record<string, string | number | undefined>
+) => {
+  const url = new URL(request.url)
+  for (const [name, value] of Object.entries(params)) {
+    if (value === undefined) url.searchParams.delete(name)
+    else url.searchParams.set(name, String(value))
+  }
+  return url.toString()
+}
+
+/** Microseconds since the epoch; `NaN` for anything but a date. */
+export const microsecondsOf = (date: string) => {
+  const beyondMilliseconds = /\.\d{3}(\d{1,3})/.exec(date)?.[1] ?? ''
+  return Date.parse(date) * 1000 + Number(beyondMilliseconds.padEnd(3, '0'))
+}

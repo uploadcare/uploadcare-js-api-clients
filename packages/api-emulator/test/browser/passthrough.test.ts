@@ -27,11 +27,7 @@ it('still fails an unrouted Uploadcare path rather than reaching the real API', 
   expect(warn).toHaveBeenCalledOnce()
 })
 
-it.each([
-  'https://social.uploadcare.com/',
-  'https://api.uploadcare.com/files/',
-  'https://sub.ucarecdn.com/'
-])(
+it.each(['https://social.uploadcare.com/', 'https://sub.ucarecdn.com/'])(
   'still refuses %s, an Uploadcare host it does not emulate, naming it',
   async (url) => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})

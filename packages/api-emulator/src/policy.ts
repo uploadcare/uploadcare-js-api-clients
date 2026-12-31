@@ -1,14 +1,17 @@
-import { handle } from './index.js'
+import { REST_HOST } from './apis/rest/index.js'
+import { handle } from './handle.js'
 import type { EmulatorSession } from './session.js'
 
 /**
- * The hosts the emulator answers for: the Upload API, the CDN (`ucarecdn.com`
- * and the per-project `<prefix>.ucarecd.net`) and the telemetry sink — see
- * `apis/`. `handle` routes by path alone, so the host check lives here, shared
- * by `./browser`, `./msw` and `./node`.
+ * The hosts the emulator answers for: the Upload API, the REST API, the CDN
+ * (`ucarecdn.com` and the per-project `<prefix>.ucarecd.net`) and the telemetry
+ * sink — see `apis/`. `handle` routes everything but the REST API by path
+ * alone, so the host check lives here, shared by `./browser`, `./msw` and
+ * `./node`.
  */
 const UPLOADCARE_HOSTS = [
   'upload.uploadcare.com',
+  REST_HOST,
   'tlm.uploadcare.com',
   'ucarecdn.com',
   'ucarecd.net'
@@ -30,7 +33,7 @@ export type EmulatorOptions = {
    * - `'error'` (default): fail it as a network error and `console.error` its
    *   URL, so a new or mistyped endpoint can't quietly reach a real service.
    * - `'passthrough'`: let it go out to the network, unless it's an Uploadcare
-   *   host the emulator doesn't answer (`api.uploadcare.com`, …): that is still
+   *   host the emulator doesn't answer (`social.uploadcare.com`, …): that is still
    *   refused.
    */
   unhandled?: 'error' | 'passthrough'

@@ -2,6 +2,7 @@ import { storedBy } from '../../core/body.js'
 import { apiError } from '../../core/responses.js'
 import { route, type Route } from '../../core/router.js'
 import { protect } from './auth.js'
+import { labelsOf } from './labels.js'
 import {
   fileInfo,
   nextUuid,
@@ -111,10 +112,19 @@ export const fromUrlRoutes: Route[] = [
         if (file) return Response.json({ type: 'file_info', ...fileInfo(file) })
       }
 
+      const labels = labelsOf(request, params)
+      if (labels instanceof Response) return labels
+
       const host = hostOf(sourceUrl)
       const uuid =
         host && REACHABLE_HOSTS.includes(host)
-          ? storeStockImage(session, name, storedBy(params.get('store'))).uuid
+          ? storeStockImage(
+              session,
+              name,
+              storedBy(params.get('store')),
+              undefined,
+              labels
+            ).uuid
           : undefined
 
       if (saveForDuplicates && uuid) session.fromUrlSources.set(sourceUrl, uuid)

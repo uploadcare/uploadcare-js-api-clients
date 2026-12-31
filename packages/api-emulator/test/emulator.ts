@@ -4,7 +4,11 @@ import {
   SESSION_HEADER,
   SIGNED_UPLOADS_SECRET_KEY
 } from '../src/index.js'
-import { assertMatchesSpec, UNSPECIFIED_OPERATIONS } from './spec.js'
+import {
+  assertMatchesRestSpec,
+  assertMatchesSpec,
+  UNSPECIFIED_OPERATIONS
+} from './spec.js'
 
 /**
  * The shortest bytes `imageSize` decodes as a real 1×1 JPEG: SOI, then an SOF0
@@ -67,6 +71,74 @@ export const call = async (
   if (operation && offSpec === undefined && response.type !== 'error')
     await assertMatchesSpec(response, operation)
   return response
+}
+
+/** The REST API's paths with parameters, as its document writes them. */
+const REST_PATHS = [
+  '/files/{uuid}/storage/',
+  '/files/{uuid}/tags/',
+  '/files/{uuid}/metadata/',
+  '/files/{uuid}/metadata/{key}/',
+  '/files/{uuid}/'
+]
+const RESERVED = ['/files/storage/', '/files/search/', '/files/local_copy/']
+
+const restPathOf = (pathname: string) =>
+  RESERVED.includes(pathname)
+    ? pathname
+    : (REST_PATHS.find((path) =>
+        new RegExp(`^${path.replace(/\{\w+\}/g, '[^/]+')}$`).test(pathname)
+      ) ?? pathname)
+
+export const ACCEPT = 'application/vnd.uploadcare-v0.7+json'
+
+/**
+ * A REST API request with a valid key, checked against the REST spec. `body` is
+ * sent as JSON.
+ */
+export const callRest = async (
+  method: string,
+  path: string,
+  {
+    body,
+    headers,
+    session,
+    offSpec
+  }: CallOptions & { body?: unknown; headers?: Record<string, string> } = {}
+) => {
+  const url = new URL(path, 'https://api.uploadcare.com')
+  const response = await call(
+    url,
+    {
+      method,
+      headers: {
+        accept: ACCEPT,
+        authorization: 'Uploadcare.Simple demopublickey:secret',
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...headers
+      },
+      body: body === undefined ? null : JSON.stringify(body)
+    },
+    { session }
+  )
+  if (offSpec === undefined)
+    await assertMatchesRestSpec(response, {
+      method,
+      path: restPathOf(url.pathname)
+    })
+  return response
+}
+
+/** `callRest`, for a test that reads the answer: its status and JSON body. */
+// oxlint-disable-next-line typescript/no-unnecessary-type-parameters -- a cast, spelled once here instead of at every call
+export const rest = async <Body = Record<string, unknown>>(
+  ...args: Parameters<typeof callRest>
+) => {
+  const response = await callRest(...args)
+  return {
+    status: response.status,
+    body: (response.status === 204 ? undefined : await response.json()) as Body
+  }
 }
 
 /**

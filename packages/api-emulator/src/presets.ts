@@ -60,6 +60,13 @@ export type PresetArgs = {
    * file is stored.
    */
   derivativeFailure: { code: DerivativeFailureCode }
+  /**
+   * The search index lags: the next `times` (1) searches the API accepts see
+   * the files, tags and metadata as they are now, not as they are by then. A
+   * file deleted in the meantime still counts, but isn't in `results`, so a page
+   * can be short or empty while `next` is set.
+   */
+  searchLag: { times?: number } | undefined
 }
 
 const DERIVATIVE_FAILURES = {
@@ -242,6 +249,18 @@ const derivativeFailure = (
     })
 }
 
+const searchLag = (
+  session: Session,
+  { times = 1 }: NonNullable<PresetArgs['searchLag']> = {}
+) => {
+  if (!(Number.isInteger(times) && times > 0))
+    throw new TypeError(`times is a positive integer, got ${times}`)
+  session.searchIndex = {
+    files: Array.from(session.files.values(), (file) => ({ ...file })),
+    searches: times
+  }
+}
+
 type Preset<N extends PresetName> = (
   session: Session,
   handle: EmulatorSession,
@@ -256,7 +275,8 @@ const PRESETS: { [N in PresetName]: Preset<N> } = {
   storedFile: (session, _, args) => storedFile(session, args),
   derivativesDisabled: (_, handle) => derivativesDisabled(handle),
   derivativesInstant: (_, handle) => derivativesInstant(handle),
-  derivativeFailure: (_, handle, args) => derivativeFailure(handle, args)
+  derivativeFailure: (_, handle, args) => derivativeFailure(handle, args),
+  searchLag: (session, _, args) => searchLag(session, args)
 }
 
 export const applyPreset = <N extends PresetName>(
