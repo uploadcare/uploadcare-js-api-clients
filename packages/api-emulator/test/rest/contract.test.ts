@@ -58,7 +58,8 @@ beforeEach(() => {
 })
 
 const NOT_FOUND = { detail: 'Not found.' }
-const PAGE_NOT_FOUND = '<h1>Page not found</h1>'
+const PAGE_NOT_FOUND = '<h1>Page not found</h1>\n'
+const TOO_MANY = Array.from({ length: 51 }, (_, index) => `t${index}`)
 const NOT_A_LIST = 'Expected a list of items but got type "str".'
 const BAD_TAG =
   'Tag contains invalid characters. Allowed: Latin letters, digits, hyphen, underscore, dot.'
@@ -119,7 +120,21 @@ it.each<[string, string, unknown, number, unknown]>([
   ],
   ['GET', `/files/${UNKNOWN}/tags/`, undefined, 404, NOT_FOUND],
   ['PUT', `/files/${UNKNOWN}/tags/`, { tags: [] }, 404, NOT_FOUND],
-  ['PUT', `/files/${UNKNOWN}/tags/`, {}, 404, NOT_FOUND],
+  [
+    'PUT',
+    `/files/${UNKNOWN}/tags/`,
+    {},
+    400,
+    { tags: ['This field is required.'] }
+  ],
+  [
+    'PATCH',
+    `/files/${UNKNOWN}/tags/`,
+    { add: 'cat' },
+    400,
+    { add: [NOT_A_LIST] }
+  ],
+  ['PATCH', `/files/${UNKNOWN}/tags/`, { add: TOO_MANY }, 404, NOT_FOUND],
   [
     'PUT',
     `/files/${FILE}/tags/`,
@@ -160,7 +175,7 @@ it.each<[string, string, unknown, number, unknown]>([
   [
     'PATCH',
     `/files/${FILE}/tags/`,
-    { add: Array.from({ length: 51 }, (_, index) => `t${index}`) },
+    { add: TOO_MANY },
     400,
     // The file's own tags count too.
     { detail: expect.stringMatching(/^Too many tags: \d+ \(max 50\)\.$/) }
@@ -168,9 +183,9 @@ it.each<[string, string, unknown, number, unknown]>([
   [
     'PUT',
     `/files/${FILE}/tags/`,
-    { tags: Array.from({ length: 51 }, (_, index) => `t${index}`) },
+    { tags: TOO_MANY },
     400,
-    { detail: 'Too many tags: 51 (max 50).' }
+    { tags: ['Too many tags: 51 (max 50).'] }
   ],
   ['PUT', '/files/storage/', {}, 400, { detail: 'Expected list of UUIDs.' }],
   [
@@ -401,13 +416,14 @@ it.each<[string, unknown, unknown]>([
   expect(actual).toEqual({ status: 400, body: errors })
 })
 
-it('answers JSON for any version, but not a version it lacks', async () => {
+it('answers JSON for any version, but not one it no longer has', async () => {
   const statuses: Record<string, number> = {}
   for (const accept of [
     'application/json',
     '*/*',
     'text/html',
-    'application/vnd.uploadcare-v0.1+json'
+    'application/vnd.uploadcare-v0.1+json',
+    'application/vnd.uploadcare-v0.9+json'
   ])
     statuses[accept] = (
       await request('GET', '/files/?limit=1', undefined, { accept })
@@ -416,7 +432,8 @@ it('answers JSON for any version, but not a version it lacks', async () => {
     'application/json': 200,
     '*/*': 200,
     'text/html': 406,
-    'application/vnd.uploadcare-v0.1+json': 406
+    'application/vnd.uploadcare-v0.1+json': 400,
+    'application/vnd.uploadcare-v0.9+json': 406
   })
 })
 
@@ -427,6 +444,21 @@ it('takes a limit that makes no sense for the default', async () => {
       await request('GET', `/files/?limit=${limit}`)
     ).body.per_page
   expect(perPage).toEqual({ 0: 100, x: 100, 1001: 1000 })
+})
+
+it('refuses what it cannot answer in before it checks the key', async () => {
+  expect(
+    await request('GET', '/files/', undefined, {
+      accept: 'text/html',
+      authorization: ''
+    })
+  ).toEqual({
+    status: 406,
+    body: {
+      detail:
+        'Incorrect Accept header provided. Make sure to specify API version. Refer to REST API docs for details'
+    }
+  })
 })
 
 const queryOf = (link: string | null) =>
@@ -516,7 +548,8 @@ it('keeps the record of a deleted file, tags and metadata included', async () =>
     tags: (await request('GET', `/files/${uuid}/tags/`)).status,
     metadata: (await request('GET', `/files/${uuid}/metadata/`)).status,
     // Refused, but for the value: the file is found.
-    setTags: (await request('PUT', `/files/${uuid}/tags/`, {})).status,
+    setTags: (await request('PATCH', `/files/${uuid}/tags/`, { add: TOO_MANY }))
+      .status,
     setMetadata: (await request('PUT', `/files/${uuid}/metadata/key/`, ''))
       .status
   }).toEqual({ tags: 200, metadata: 200, setTags: 400, setMetadata: 400 })

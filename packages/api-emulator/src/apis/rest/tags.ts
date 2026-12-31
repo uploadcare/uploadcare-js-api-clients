@@ -2,10 +2,21 @@ import { jsonRecord } from '../../core/body.js'
 import { route, type Route } from '../../core/router.js'
 import type { StoredFile } from '../../state/store.js'
 import { normalizeTags, tagProblem, tooManyTags } from '../../state/tags.js'
-import { restError, restJson, withFile } from './respond.js'
+import {
+  notFound,
+  recordOf,
+  rest,
+  type RestContext,
+  restError,
+  restJson,
+  withFile
+} from './respond.js'
 import { isStrings, itemProblems, listProblem } from './validate.js'
 
-/** The tags in one field of a body, or the answer that refuses them. */
+/**
+ * The tags in one field of a body, or the answer that refuses them: before the
+ * file is looked up, like the real API.
+ */
 const tagsIn = (field: string, value: unknown) => {
   if (!isStrings(value)) return restJson({ [field]: listProblem(value) }, 400)
   const problem = itemProblems(value, tagProblem)
@@ -14,10 +25,10 @@ const tagsIn = (field: string, value: unknown) => {
     : restJson({ [field]: problem }, 400)
 }
 
-/** Gives `file` the tags `next`, unless there are too many. */
+const fileIn = ({ session, params, publicKey }: RestContext) =>
+  recordOf(session, params.uuid ?? '', publicKey)
+
 const setTags = (file: StoredFile, next: string[]) => {
-  const problem = tooManyTags(next)
-  if (problem !== undefined) return restError(400, problem)
   const previous = file.tags
   const added = next.filter((tag) => !previous.includes(tag)).toSorted()
   const deleted = previous.filter((tag) => !next.includes(tag)).toSorted()
@@ -35,22 +46,32 @@ export const tagsRoutes: Route[] = [
   route(
     'PUT',
     '/files/:uuid/tags/',
-    withFile(async (file, { request }) => {
-      const tags = tagsIn('tags', (await jsonRecord(request))?.tags)
-      return tags instanceof Response ? tags : setTags(file, tags)
+    rest(async (context) => {
+      const tags = tagsIn('tags', (await jsonRecord(context.request))?.tags)
+      if (tags instanceof Response) return tags
+      const problem = tooManyTags(tags)
+      if (problem !== undefined) return restJson({ tags: [problem] }, 400)
+      const file = fileIn(context)
+      return file ? setTags(file, tags) : notFound()
     })
   ),
   route(
     'PATCH',
     '/files/:uuid/tags/',
-    withFile(async (file, { request }) => {
-      const body = (await jsonRecord(request)) ?? {}
+    rest(async (context) => {
+      const body = (await jsonRecord(context.request)) ?? {}
       const added = tagsIn('add', body.add ?? [])
       if (added instanceof Response) return added
       const deleted = tagsIn('delete', body.delete ?? [])
       if (deleted instanceof Response) return deleted
+      const file = fileIn(context)
+      if (!file) return notFound()
       const kept = file.tags.filter((tag) => !deleted.includes(tag))
-      return setTags(file, normalizeTags([...kept, ...added]))
+      const next = normalizeTags([...kept, ...added])
+      const problem = tooManyTags(next)
+      return problem === undefined
+        ? setTags(file, next)
+        : restError(400, problem)
     })
   )
 ]

@@ -14,8 +14,9 @@ export const REST_HOST = 'api.uploadcare.com'
 
 /** The version the emulator speaks. */
 const MEDIA_TYPE = 'application/vnd.uploadcare-v0.7+json'
-/** That version, or none in particular. */
-const ACCEPTED = /application\/(vnd\.uploadcare-v0\.7\+)?json|\*\/\*/
+/** Any version there ever was, or none in particular. */
+const ACCEPTED = /application\/(vnd\.uploadcare-v0\.[1-7]\+json|json|\*)|\*\/\*/
+const OLD_VERSION = /uploadcare-v0\.[1-6]\+json/
 
 export const restJson = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { 'content-type': MEDIA_TYPE } })
@@ -27,7 +28,7 @@ export const notFound = () => restError(404, 'Not found.')
 
 /** For a path the API has no route for. */
 export const pageNotFound = () =>
-  new Response('<h1>Page not found</h1>', {
+  new Response('<h1>Page not found</h1>\n', {
     status: 404,
     headers: { 'content-type': 'text/html; charset=utf-8' }
   })
@@ -66,7 +67,7 @@ export type RestContext = RouteContext & {
   publicKey: string
 }
 
-/** Puts the REST API's gate in front of `handler`: slash, key, version. */
+/** Puts the REST API's gate in front of `handler`, checked in its order. */
 export const rest =
   (
     handler: (context: RestContext) => Response | Promise<Response>
@@ -75,13 +76,20 @@ export const rest =
     const { request } = context
     // Unlike the Upload API, this one insists on the trailing slash.
     if (!new URL(request.url).pathname.endsWith('/')) return pageNotFound()
+    const accept = request.headers.get('accept') ?? '*/*'
+    if (!ACCEPTED.test(accept))
+      return restError(
+        406,
+        'Incorrect Accept header provided. Make sure to specify API version. Refer to REST API docs for details'
+      )
     const session = sessionOf(request)
     const auth = authenticate(request, session)
     if ('refusal' in auth) return restError(401, auth.refusal)
-    if (!ACCEPTED.test(request.headers.get('accept') ?? '*/*'))
+    // The real API still answers some of these, in their own shapes.
+    if (OLD_VERSION.test(accept) && !accept.includes(MEDIA_TYPE))
       return restError(
-        406,
-        'Incorrect Accept header provided. Make sure to specify API version. Refer to REST API docs for details.'
+        400,
+        '@uploadcare/api-emulator has version 0.7 of the REST API only.'
       )
     return handler({ ...context, session, publicKey: auth.publicKey })
   }

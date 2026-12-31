@@ -369,7 +369,7 @@ it('answers 406 without the version, and 404 without the trailing slash', async 
   })
   expect([response.status, await response.text()]).toEqual([
     404,
-    '<h1>Page not found</h1>'
+    '<h1>Page not found</h1>\n'
   ])
 })
 
