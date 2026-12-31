@@ -95,13 +95,13 @@ jobs:
         if: steps.changes.outputs.cdn-url == 'true'
         run: npm run docs:api -w packages/cdn-url
 
-      # api-emulator's `./browser` tests, upload-client's `chromium` project and
-      # cdn-url's browser run use a real Chromium (Vitest browser mode). The
+      # api-emulator's `./browser` tests, upload-client's and rest-client's
+      # `chromium` projects and cdn-url's browser run use a real Chromium (Vitest browser mode). The
       # upload-client filter covers api-emulator's paths too. System packages aren't covered by the
       # browser cache, so they install every time; only the browser binaries
       # are cache-gated.
       - name: Install Chromium system deps
-        if: steps.changes.outputs.upload-client == 'true' || steps.changes.outputs.cdn-url == 'true'
+        if: steps.changes.outputs.upload-client == 'true' || steps.changes.outputs.rest-client == 'true' || steps.changes.outputs.cdn-url == 'true'
         timeout-minutes: 10
         env:
           # `install-deps` shells out to apt-get; keep it from stalling on an
@@ -112,14 +112,14 @@ jobs:
         working-directory: ./packages/api-emulator
 
       - uses: actions/cache@v4
-        if: steps.changes.outputs.upload-client == 'true' || steps.changes.outputs.cdn-url == 'true'
+        if: steps.changes.outputs.upload-client == 'true' || steps.changes.outputs.rest-client == 'true' || steps.changes.outputs.cdn-url == 'true'
         id: playwright-cache
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('package-lock.json') }}
 
       - name: Install Chromium
-        if: (steps.changes.outputs.upload-client == 'true' || steps.changes.outputs.cdn-url == 'true') && steps.playwright-cache.outputs.cache-hit != 'true'
+        if: (steps.changes.outputs.upload-client == 'true' || steps.changes.outputs.rest-client == 'true' || steps.changes.outputs.cdn-url == 'true') && steps.playwright-cache.outputs.cache-hit != 'true'
         timeout-minutes: 10
         run: npx playwright install chromium
         working-directory: ./packages/api-emulator
@@ -131,6 +131,10 @@ jobs:
       - name: Run `upload-client` mock tests
         if: steps.changes.outputs.upload-client == 'true'
         run: npm run test -w packages/upload-client
+
+      - name: Run `rest-client` emulator tests
+        if: steps.changes.outputs.rest-client == 'true' || steps.changes.outputs.api-emulator == 'true'
+        run: npm run test -w packages/rest-client
 
       - name: Run `signed-uploads` local tests
         if: steps.changes.outputs.signed-uploads == 'true'
@@ -151,8 +155,8 @@ jobs:
       # Real-API tests run on release PRs (Ship.js opens them from
       # `releases/v*`), whatever changed, and block the release. Everywhere
       # else the emulator-backed runs above are the gate; `contract.yml` runs
-      # them on demand. rest-client is the exception: it has no emulator-backed
-      # tests, so a PR that touches it runs its real-API suite too.
+      # them on demand. rest-client is the exception: the emulator has only
+      # part of the REST API, so a PR that touches it runs its real-API suite too.
       - name: Run `rest-client` integration tests
         if: >-
           startsWith(github.head_ref, 'releases/v') ||
