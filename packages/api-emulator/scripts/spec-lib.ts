@@ -16,6 +16,16 @@ export const formatWithOxfmt = (filePath: string): void => {
   })
 }
 
+/** The vendored documents, `test/specs/<name>.json`. */
+const SPECS = ['upload-api', 'rest-api']
+
+export const specNameOf = (argv: string[]) => {
+  const asked = argv[3] ?? 'upload-api'
+  const name = SPECS.find((spec) => spec === asked)
+  if (!name) throw new Error(`No such spec. It is one of ${SPECS.join(', ')}.`)
+  return name
+}
+
 /** Where to get a fresh presigned link once the current one expires. */
 export const SPEC_DOCS_PAGE = 'https://uploadcare.com/docs/api/upload/'
 
@@ -49,9 +59,8 @@ const expiredMessage = (detail: string) =>
   `${SPEC_DOCS_PAGE} ("Download OpenAPI spec").`
 
 /**
- * Downloads the Upload API's OpenAPI document from a presigned URL and parses
- * it. Used by both `spec:refresh` and `spec:check`, which differ only in what
- * they do with the result.
+ * Downloads an API's OpenAPI document and parses it. Used by both `spec:refresh`
+ * and `spec:check`, which differ only in what they do with the result.
  */
 export const fetchSpec = async (url: string): Promise<FetchedSpec> => {
   let response: Response
@@ -107,7 +116,7 @@ export const requireUrlArg = (
   const url = argv[2]
   if (!url) {
     console.error(
-      `Usage: npm run ${scriptName} -- <presigned-url>\nGet a fresh link from ${SPEC_DOCS_PAGE} ("Download OpenAPI spec").`
+      `Usage: npm run ${scriptName} -- <url> [upload-api|rest-api]\nGet a fresh link from ${SPEC_DOCS_PAGE} ("Download OpenAPI spec").`
     )
     process.exit(1)
   }

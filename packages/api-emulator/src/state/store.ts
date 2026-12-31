@@ -26,11 +26,27 @@ export type StoredFile = {
   image?: StoredImage
   isStored: boolean
   /**
-   * The project it belongs to, set by the `storedFile` preset: another
-   * project's `/info/` and `/group/` can't find it. Every project's when
-   * absent.
+   * The project it belongs to: another one's key can't find it. Every project's
+   * when absent, like the demo files.
    */
   publicKey?: string
+  /** What `include=appdata` answers: add-on results by add-on name. */
+  appdata?: Record<string, unknown>
+}
+
+/** A {@link StoredFile} with what only the REST API answers. */
+export type FileRecord = StoredFile & {
+  /**
+   * ISO 8601 with microseconds, as the REST API writes it. No two files of a
+   * session share one, so `from` paging can't skip or repeat a file.
+   */
+  datetimeUploaded: string
+  /** `null` while the file is temporary (`isStored: false`). */
+  datetimeStored: string | null
+  /** Set on a file in `Session.removed`, `null` otherwise. */
+  datetimeRemoved: string | null
+  metadata: Record<string, string>
+  tags: string[]
 }
 
 /**
@@ -57,6 +73,9 @@ export type MultipartUpload = {
   name: string
   mimeType: string
   isStored: boolean
+  metadata: Record<string, string>
+  tags: string[]
+  publicKey: string | null
   parts: (Uint8Array<ArrayBuffer> | undefined)[]
 }
 
@@ -72,6 +91,7 @@ export type DerivativeJob = {
   isStored: boolean
   mimeType: string
   bytes: Uint8Array<ArrayBuffer>
+  publicKey: string | null
   file?: StoredFile
 }
 
@@ -128,12 +148,28 @@ export type TelemetryEvent = Record<string, unknown>
 /** A `files[]` member, parsed once when its group is created. */
 export type GroupMember = { uuid: string; effects: string }
 
+/** A group belongs to a project the way a {@link StoredFile} does. */
+export type Group = { publicKey: string | null; members: GroupMember[] }
+
 export type Session = {
-  files: Map<string, StoredFile>
-  groups: Map<string, GroupMember[]>
+  files: Map<string, FileRecord>
+  /**
+   * Files deleted through the REST API, which still answers for them. Apart from
+   * `files`, so the CDN and the Upload API no longer find them.
+   */
+  removed: Map<string, FileRecord>
+  /** The last `timestamp()`, in microseconds. */
+  clock: number
+  /**
+   * The `searchLag` preset: what the next `searches` searches see instead of
+   * the current files.
+   */
+  searchIndex: { files: FileRecord[]; searches: number } | undefined
+  groups: Map<string, Group>
   fromUrlJobs: Map<string, FromUrlJob>
   /**
-   * Source url → the uuid it was last stored as, for `check_URL_duplicates`.
+   * Project and source url → the uuid it was last stored as, for
+   * `check_URL_duplicates`.
    * Only written when `save_URL_duplicates` asked for it, which is what the
    * real API keys its dedup index on.
    */
@@ -168,6 +204,9 @@ const sessions = new Map<string, Session>()
 export const resetSession = (id = 'default') => {
   const fresh: Session = {
     files: new Map(),
+    removed: new Map(),
+    clock: 0,
+    searchIndex: undefined,
     groups: new Map(),
     fromUrlJobs: new Map(),
     fromUrlSources: new Map(),
@@ -205,21 +244,54 @@ export const sessionOf = (request: Request) => {
 export const nextUuid = (session: Session) =>
   `${(++session.issued).toString(16).padStart(8, '0')}-0000-4000-8000-000000000000`
 
+/** Now, as the REST API writes it; later than every one before it. */
+export const timestamp = (session: Session) => {
+  session.clock = Math.max(Date.now() * 1000, session.clock + 1)
+  const milliseconds = new Date(Math.floor(session.clock / 1000)).toISOString()
+  const microseconds = String(session.clock % 1000).padStart(3, '0')
+  return milliseconds.replace('Z', `${microseconds}Z`)
+}
+
+export type NewFile = Pick<
+  FileRecord,
+  'name' | 'mimeType' | 'bytes' | 'isStored'
+> &
+  Partial<Pick<FileRecord, 'metadata' | 'tags'>> & {
+    publicKey?: string | null
+  }
+
 /** Keeps `file` under `uuid` (a fresh one by default), sized from its bytes. */
 export const store = (
   session: Session,
-  file: Omit<StoredFile, 'uuid' | 'size' | 'image'>,
+  file: NewFile,
   uuid = nextUuid(session)
-): StoredFile => {
-  const stored = {
+): FileRecord => {
+  const now = timestamp(session)
+  const stored: FileRecord = {
+    metadata: {},
+    tags: [],
     ...file,
+    publicKey: file.publicKey ?? undefined,
     uuid,
     size: file.bytes.byteLength,
-    image: imageSize(file.bytes)
+    image: imageSize(file.bytes),
+    datetimeUploaded: now,
+    datetimeStored: file.isStored ? now : null,
+    datetimeRemoved: null
   }
+  session.removed.delete(uuid)
   session.files.set(uuid, stored)
   return stored
 }
+
+/** Whether `publicKey`'s project sees a file, group or job; `null` sees all. */
+export const isVisibleTo = (
+  owned: { publicKey?: string | null },
+  publicKey: string | null
+) =>
+  (owned.publicKey ?? null) === null ||
+  publicKey === null ||
+  owned.publicKey === publicKey
 
 /**
  * `uuid`'s file as `publicKey`'s project sees it; `null` (a Bearer token stood
@@ -231,18 +303,14 @@ export const fileOf = (
   publicKey: string | null
 ) => {
   const file = session.files.get(uuid)
-  return file?.publicKey === undefined ||
-    publicKey === null ||
-    file.publicKey === publicKey
-    ? file
-    : undefined
+  return file && isVisibleTo(file, publicKey) ? file : undefined
 }
 
 /**
  * The real API strips everything but word characters, dots and dashes; tests
  * assert on both spellings.
  */
-const sanitize = (name: string) => name.replace(/[^\w.-]/g, '')
+export const sanitize = (name: string) => name.replace(/[^\w.-]/g, '')
 
 /**
  * The real API reads `dpi` from the file, and production sent `null` for the
@@ -250,7 +318,7 @@ const sanitize = (name: string) => name.replace(/[^\w.-]/g, '')
  * parsed, so every PNG reports `null` and every other image `[72, 72]`; read
  * the chunk if a test ever uploads a PNG that carries one.
  */
-export const imageInfo = (file: StoredFile) =>
+export const imageInfo = (file: Pick<StoredFile, 'image'>) =>
   file.image && {
     dpi: file.image.format === 'PNG' ? null : [72, 72],
     width: file.image.width,
@@ -264,7 +332,9 @@ export const imageInfo = (file: StoredFile) =>
   }
 
 /** The `/info/` payload, which is also what `from_url` and `/group/` embed. */
-export const fileInfo = (file: StoredFile) => {
+export const fileInfo = (
+  file: StoredFile & Partial<Pick<FileRecord, 'metadata'>>
+) => {
   const image = imageInfo(file)
   const [type, subtype] = file.mimeType.split('/')
   return {
@@ -285,7 +355,7 @@ export const fileInfo = (file: StoredFile) => {
     is_ready: true,
     filename: sanitize(file.name),
     mime_type: file.mimeType,
-    metadata: {}
+    metadata: file.metadata ?? {}
   }
 }
 
@@ -302,10 +372,11 @@ export const storeStockImage = (
   session: Session,
   name: string,
   isStored: boolean,
-  uuid?: string
+  uuid?: string,
+  rest?: Pick<NewFile, 'metadata' | 'tags' | 'publicKey'>
 ) =>
   store(
     session,
-    { name, mimeType: 'image/jpeg', bytes: STOCK_IMAGE, isStored },
+    { name, mimeType: 'image/jpeg', bytes: STOCK_IMAGE, isStored, ...rest },
     uuid
   )

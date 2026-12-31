@@ -36,6 +36,7 @@
   "scripts": {
     "prepack": "cp ../../LICENSE ./LICENSE",
     "clean": "rimraf dist",
+    "test": "vitest --run --config vitest.emulator.config.ts",
     "test:production": "vitest --run",
     "prebuild": "npm run clean",
     "build": "npm run build:types && npm run build:compile",
@@ -67,9 +68,14 @@
     "pagination"
   ],
   "devDependencies": {
+    "@mswjs/interceptors": "^0.45.7",
     "@types/blueimp-md5": "^2.18.0",
     "@types/node-fetch": "^2.6.2",
+    "@uploadcare/api-emulator": "^6.25.1",
     "@uploadcare/upload-client": "^6.25.1",
+    "@vitest/browser-playwright": "^5.0.5",
+    "msw": "^3.0.2",
+    "playwright": "^1.63.0",
     "vitest": "^5.0.5"
   },
   "dependencies": {

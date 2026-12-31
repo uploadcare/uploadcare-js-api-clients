@@ -1,7 +1,7 @@
 {
   "name": "@uploadcare/api-emulator",
   "version": "6.25.1",
-  "description": "An in-process, stateful emulator of the Uploadcare Upload API and CDN, for tests that need real request/response round-trips without the network.",
+  "description": "An in-process, stateful emulator of the Uploadcare Upload API, REST API and CDN, for tests that need real request/response round-trips without the network.",
   "keywords": [
     "uploadcare",
     "upload",
@@ -55,7 +55,7 @@
     "pretest": "vite build",
     "test": "vitest --run",
     "test:coverage": "vitest --run --coverage",
-    "test:contract": "CONTRACT_BASE_URL=https://upload.uploadcare.com vitest --run --project node test/contract.test.ts",
+    "test:contract": "CONTRACT_BASE_URL=https://upload.uploadcare.com REST_CONTRACT_BASE_URL=https://api.uploadcare.com vitest --run --project node test/contract.test.ts test/rest/contract.test.ts",
     "tsc": "tsc --noEmit",
     "lint": "oxlint src test scripts",
     "lint:fix": "oxlint src test scripts --fix",

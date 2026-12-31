@@ -22,6 +22,7 @@
 import { expect } from 'vitest'
 import Ajv, { type ErrorObject, type ValidateFunction } from 'ajv'
 import addFormats from 'ajv-formats'
+import restApiSpec from './specs/rest-api.json'
 import uploadApiSpec from './specs/upload-api.json'
 
 /**
@@ -38,6 +39,25 @@ delete (
   uploadApiSpec.components.schemas.groupInfo.properties.files.allOf[0]
     ?.properties as { default_effects?: { format?: string } } | undefined
 )?.default_effects?.format
+
+/**
+ * `groupInfo.files` "may contain null values if a file has been removed", its
+ * description says; its schema forgot.
+ */
+const groupFiles: { allOf?: unknown; items?: unknown } =
+  uploadApiSpec.components.schemas.groupInfo.properties.files
+groupFiles.items = { nullable: true, allOf: groupFiles.allOf }
+delete groupFiles.allOf
+
+/**
+ * A copy's `size` is declared as the string `"0"`, where the prose (and the
+ * number every other file object has) says it "can be `0`". Patched in place,
+ * like the one above.
+ */
+Object.assign(restApiSpec.components.schemas.FileCopySize, {
+  type: 'integer',
+  enum: [0]
+})
 
 type JsonObject = Record<string, unknown>
 
@@ -109,6 +129,8 @@ const ajv = new Ajv({ strict: false, allErrors: true })
 addFormats(ajv)
 const SPEC = 'upload-api'
 ajv.addSchema(toJsonSchema(uploadApiSpec) as JsonObject, SPEC)
+const REST_SPEC = 'rest-api'
+ajv.addSchema(toJsonSchema(restApiSpec) as JsonObject, REST_SPEC)
 
 /** Reads `doc[a][b][c]…`, returning `undefined` for any missing step. */
 const get = (doc: unknown, segments: readonly string[]): unknown =>
@@ -239,7 +261,15 @@ const VACUOUS_SCHEMAS = new Set<string>([
   // `/from_url/status/`'s 200 — an `anyOf` whose branches include ones with no
   // `required`, so every object satisfies one. `test/from-url.test.ts` asserts
   // `status`, `total`/`done` and `original_filename` directly.
-  'upload-api/components/responses/fromURLUploadStatusSuccessful/content/application~1json/schema'
+  'upload-api/components/responses/fromURLUploadStatusSuccessful/content/application~1json/schema',
+  // The REST API's envelopes: none has a `required`, though the file objects
+  // inside them do. `test/rest/*.test.ts` asserts the envelopes' own fields.
+  'rest-api/paths/~1files~1/get/responses/200/content/application~1json/schema',
+  'rest-api/paths/~1files~1storage~1/put/responses/200/content/application~1json/schema',
+  'rest-api/paths/~1files~1storage~1/delete/responses/200/content/application~1json/schema',
+  'rest-api/paths/~1files~1local_copy~1/post/responses/201/content/application~1json/schema',
+  'rest-api/paths/~1files~1search~1/post/responses/200/content/application~1json/schema',
+  'rest-api/paths/~1files~1{uuid}~1metadata~1/get/responses/200/content/application~1json/schema'
 ])
 
 /**
@@ -276,11 +306,11 @@ const assertNotVacuous = (key: string, validate: ValidateFunction) => {
     )
 }
 
-const validatorAt = (pointer: string): ValidateFunction => {
-  const key = `${SPEC}${pointer}`
+const validatorAt = (pointer: string, spec = SPEC): ValidateFunction => {
+  const key = `${spec}${pointer}`
   const cached = validators.get(key)
   if (cached) return cached
-  const validate = ajv.compile({ $ref: `${SPEC}#${pointer}` })
+  const validate = ajv.compile({ $ref: `${spec}#${encodeURI(pointer)}` })
   assertNotVacuous(key, validate)
   validators.set(key, validate)
   return validate
@@ -294,9 +324,10 @@ const validateAgainst = (
   body: unknown,
   method: string,
   path: string,
-  status: number
+  status: number,
+  spec?: string
 ) => {
-  const validate = validatorAt(pointer)
+  const validate = validatorAt(pointer, spec)
   if (validate(body)) return
   const detail = (validate.errors ?? [])
     .map(
@@ -413,6 +444,40 @@ export const assertMatchesSpec = async (
   }
 
   validateAgainst(toJsonPointer(plainPointer), body, method, path, status)
+}
+
+/**
+ * Validates a REST API `response` against `method path`, a path of the document
+ * (`/files/{uuid}/`). Its errors are JSON too, but the document's schemas for
+ * them (`{ detail }`, nothing required) assert next to nothing, so for those
+ * only the status is checked: assert the body directly.
+ */
+export const assertMatchesRestSpec = async (
+  response: Response,
+  { method, path }: { method: string; path: string }
+): Promise<void> => {
+  const { status } = response
+  const responseBase = ['paths', path, method.toLowerCase(), 'responses']
+  const responses = get(restApiSpec, responseBase)
+  if (!isObject(responses)) fail(`the spec has no ${method} ${path} operation`)
+  if (!(String(status) in responses))
+    fail(
+      `${describe(method, path, status)}: not a status the spec documents for this operation ` +
+        `(documented: ${Object.keys(responses).join(', ')})`
+    )
+  if (status >= 300 || status === 204) return
+  expect(response.headers.get('content-type')).toBe(
+    'application/vnd.uploadcare-v0.7+json'
+  )
+  const pointer = toJsonPointer([
+    ...responseBase,
+    String(status),
+    'content',
+    'application/json',
+    'schema'
+  ])
+  const body: unknown = await response.clone().json()
+  validateAgainst(pointer, body, method, path, status, REST_SPEC)
 }
 
 /**

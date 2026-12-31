@@ -14,6 +14,32 @@ const emulator = setupEmulator({ cdnHosts: ['cdn.example.com'] })
 beforeEach(() => emulator.reset())
 afterAll(() => emulator.stop())
 
+it('answers the REST API over fetch and XHR, and says what it lacks', async () => {
+  const upload = await fetch('https://upload.uploadcare.com/base/', {
+    method: 'POST',
+    body: uploadForm(await pngOf(3, 2))
+  })
+  const { file } = (await upload.json()) as { file: string }
+  const headers = {
+    accept: 'application/vnd.uploadcare-v0.7+json',
+    authorization: 'Uploadcare.Simple demopublickey:secret'
+  }
+  const url = `https://api.uploadcare.com/files/${file}/`
+
+  const tagged = await fetch(`${url}tags/`, {
+    method: 'PATCH',
+    headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify({ add: ['cat'] })
+  })
+  expect(await tagged.json()).toMatchObject({ tags: ['cat'] })
+  const info = await sendXhr('GET', url, undefined, headers)
+  expect(JSON.parse(info.body)).toMatchObject({ uuid: file, tags: ['cat'] })
+
+  const missing = await fetch('https://api.uploadcare.com/webhooks/')
+  expect(missing.status).toBe(501)
+  expect(await missing.text()).toContain('does not implement GET')
+})
+
 const upload = async (file: Blob) => {
   const result = await sendXhr(
     'POST',

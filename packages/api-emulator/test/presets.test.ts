@@ -225,6 +225,22 @@ it('hostNotFound: with a sourceUrl, refuses that one alone', async () => {
   ).toMatchObject({ type: 'token' })
 })
 
+it('hostNotFound: finds the source in the body, before the one in the query', async () => {
+  session.use('hostNotFound', { sourceUrl: 'https://gone.example/1.jpg' })
+  const answers = [
+    ['', 'https://gone.example/1.jpg'],
+    [`&source_url=${encodeURIComponent(SOURCE)}`, 'https://gone.example/1.jpg'],
+    ['&source_url=https://gone.example/1.jpg', SOURCE]
+  ] as const
+  for (const [query, source] of answers) {
+    const response = await call(
+      `https://upload.uploadcare.com/from_url/?pub_key=demopublickey${query}`,
+      { method: 'POST', body: new URLSearchParams({ source_url: source }) }
+    )
+    expect(response.status).toBe(source === SOURCE ? 200 : 400)
+  }
+})
+
 it('hostNotFound: leaves a request without a source_url to the route', async () => {
   session.use('hostNotFound')
   expect(await jsonError(await fromUrl('pub_key=demopublickey'))).toMatchObject(

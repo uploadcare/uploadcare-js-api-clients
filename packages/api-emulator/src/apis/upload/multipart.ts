@@ -1,9 +1,11 @@
-import { bodyFields, storedBy } from '../../core/body.js'
+import { bodyFields, formFields, storedBy } from '../../core/body.js'
 import { apiError, dropConnection } from '../../core/responses.js'
 import { route, type Route } from '../../core/router.js'
 import { protect } from './auth.js'
+import { labelsOf } from './labels.js'
 import {
   fileInfo,
+  isVisibleTo,
   nextUuid,
   sessionOf,
   store,
@@ -68,7 +70,7 @@ export const multipartRoutes: Route[] = [
   route(
     'POST',
     '/multipart/start/',
-    protect(async ({ request }) => {
+    protect(async ({ request, publicKey }) => {
       const session = sessionOf(request)
       const fields = await bodyFields(request)
 
@@ -122,6 +124,11 @@ export const multipartRoutes: Route[] = [
           'RequestParamRequiredError'
         )
 
+      // `fields` has only the first value of a repeated one, but also a JSON body.
+      const form = await formFields(request)
+      const labelled = labelsOf(request, form.length > 0 ? form : fields)
+      if (labelled instanceof Response) return labelled
+
       const uuid = nextUuid(session)
       const partCount = Math.ceil(size / MULTIPART_CHUNK_SIZE)
       session.multipart.set(uuid, {
@@ -129,6 +136,8 @@ export const multipartRoutes: Route[] = [
         name: filename,
         mimeType: contentType,
         isStored: storedBy(fields.get('UPLOADCARE_STORE') ?? null),
+        ...labelled.labels,
+        publicKey,
         parts: Array.from({ length: partCount }, () => undefined)
       })
 
@@ -141,13 +150,13 @@ export const multipartRoutes: Route[] = [
           `${origin}/multipart/upload/${uuid}/original?partNumber=${index + 1}&uploadId=fake-upload-id`
       )
 
-      return Response.json({ uuid, parts })
+      return Response.json({ uuid, parts }, { headers: labelled.headers })
     }, 'UPLOADCARE_PUB_KEY')
   ),
   route(
     'POST',
     '/multipart/complete/',
-    protect(async ({ request }) => {
+    protect(async ({ request, publicKey }) => {
       const session = sessionOf(request)
       const fields = await bodyFields(request)
 
@@ -166,8 +175,9 @@ export const multipartRoutes: Route[] = [
         return apiError(request, 400, 'uuid is invalid.', 'UUIDInvalidError')
 
       const upload = session.multipart.get(uuid)
-      if (!upload)
-        // schema: multipartFileNotFoundError — no /multipart/start/ by this uuid.
+      if (!upload || !isVisibleTo(upload, publicKey))
+        // schema: multipartFileNotFoundError — no /multipart/start/ by this uuid
+        // in this project.
         return apiError(
           request,
           404,
@@ -197,7 +207,10 @@ export const multipartRoutes: Route[] = [
           name: upload.name,
           mimeType: upload.mimeType,
           bytes,
-          isStored: upload.isStored
+          isStored: upload.isStored,
+          metadata: upload.metadata,
+          tags: upload.tags,
+          publicKey: upload.publicKey
         },
         uuid
       )

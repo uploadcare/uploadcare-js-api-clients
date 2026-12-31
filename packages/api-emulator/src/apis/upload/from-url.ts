@@ -1,7 +1,8 @@
-import { storedBy } from '../../core/body.js'
+import { bodyThenQuery, formFields, storedBy } from '../../core/body.js'
 import { apiError } from '../../core/responses.js'
 import { route, type Route } from '../../core/router.js'
 import { protect } from './auth.js'
+import { labelsOf } from './labels.js'
 import {
   fileInfo,
   nextUuid,
@@ -36,9 +37,10 @@ export const fromUrlRoutes: Route[] = [
   route(
     'POST',
     '/from_url/',
-    protect(({ request }) => {
+    protect(async ({ request, publicKey }) => {
       const session = sessionOf(request)
-      const params = new URL(request.url).searchParams
+      const form = await formFields(request)
+      const params = bodyThenQuery(request, form)
       const sourceUrl = params.get('source_url')
       if (!sourceUrl)
         // schema: sourceURLRequiredError
@@ -91,6 +93,10 @@ export const fromUrlRoutes: Route[] = [
           'URLHostPrivateIPForbiddenError'
         )
 
+      const labelled = labelsOf(request, form)
+      if (labelled instanceof Response) return labelled
+      const { labels, headers } = labelled
+
       // The client's `fileName` option overrides the name the URL would
       // otherwise imply.
       const name = params.get('filename') ?? nameFromUrl(sourceUrl)
@@ -103,25 +109,36 @@ export const fromUrlRoutes: Route[] = [
       // puts the source in the index in the first place.
       const checkForDuplicates = truthy(params.get('check_URL_duplicates'))
       const saveForDuplicates = truthy(params.get('save_URL_duplicates'))
+      const source = `${publicKey} ${sourceUrl}`
       const duplicate = checkForDuplicates
-        ? session.fromUrlSources.get(sourceUrl)
+        ? session.fromUrlSources.get(source)
         : undefined
       if (duplicate) {
         const file = session.files.get(duplicate)
-        if (file) return Response.json({ type: 'file_info', ...fileInfo(file) })
+        if (file)
+          return Response.json(
+            { type: 'file_info', ...fileInfo(file) },
+            { headers }
+          )
       }
 
       const host = hostOf(sourceUrl)
       const uuid =
         host && REACHABLE_HOSTS.includes(host)
-          ? storeStockImage(session, name, storedBy(params.get('store'))).uuid
+          ? storeStockImage(
+              session,
+              name,
+              storedBy(params.get('store')),
+              undefined,
+              { ...labels, publicKey }
+            ).uuid
           : undefined
 
-      if (saveForDuplicates && uuid) session.fromUrlSources.set(sourceUrl, uuid)
+      if (saveForDuplicates && uuid) session.fromUrlSources.set(source, uuid)
 
       const token = nextUuid(session)
       session.fromUrlJobs.set(token, { uuid, done: 0 })
-      return Response.json({ type: 'token', token })
+      return Response.json({ type: 'token', token }, { headers })
     })
   ),
   route('GET', '/from_url/status/', ({ request }) => {

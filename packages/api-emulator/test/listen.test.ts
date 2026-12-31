@@ -2,7 +2,7 @@ import { once } from 'node:events'
 import { connect } from 'node:net'
 import { format } from 'node:util'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
-import { resetSession, SESSION_HEADER } from '../src/index.js'
+import { DEMO_IMAGE_UUID, resetSession, SESSION_HEADER } from '../src/index.js'
 import { createEmulatorServer } from '../src/listen.js'
 
 // No real route throws, which is exactly why the listener needs a net; a
@@ -52,6 +52,25 @@ it('allows any origin, because every consumer is cross-origin', async () => {
   )
   expect(response.headers.get('access-control-allow-origin')).toBe('*')
   expect(response.headers.get('access-control-expose-headers')).toBe('*')
+})
+
+it('answers the REST API on its own origin, PATCH preflight included', async () => {
+  const url = `${server.origin}/files/${DEMO_IMAGE_UUID}/`
+  const preflight = await fetch(`${url}tags/`, {
+    method: 'OPTIONS',
+    headers: { 'access-control-request-method': 'PATCH' }
+  })
+  expect(preflight.headers.get('access-control-allow-methods')).toContain(
+    'PATCH'
+  )
+
+  const response = await fetch(url, {
+    headers: {
+      accept: 'application/vnd.uploadcare-v0.7+json',
+      authorization: 'Uploadcare.Simple demopublickey:secret'
+    }
+  })
+  expect(await response.json()).toMatchObject({ uuid: DEMO_IMAGE_UUID, url })
 })
 
 it('answers a CORS preflight, including the session header', async () => {
@@ -184,6 +203,41 @@ it('can stop holding the process open, for a caller with no teardown hook', asyn
   } finally {
     await detached.close()
   }
+})
+
+it.each<[string, Record<string, string>]>([
+  ['/webhooks/', { accept: 'application/json' }],
+  ['/groups/', { accept: '*/*' }],
+  ['/convert/document/', {}],
+  ['/new/', { authorization: 'Uploadcare.Simple demopublickey:secret' }],
+  ['/new/', { accept: 'Application/Vnd.Uploadcare-v0.7+json' }]
+])(
+  'answers 501 for %s, a REST endpoint it lacks, with %j',
+  async (path, headers) => {
+    const response = await fetch(`${server.origin}${path}`, { headers })
+    expect(response.status).toBe(501)
+    expect(await response.json()).toEqual({
+      detail: expect.stringContaining('does not implement GET')
+    })
+  }
+)
+
+it('keeps the paths of the other APIs, whatever the headers', async () => {
+  const headers = {
+    accept: 'application/vnd.uploadcare-v0.7+json',
+    authorization: 'Uploadcare.Simple demopublickey:secret'
+  }
+  const file = await fetch(`${server.origin}/${DEMO_IMAGE_UUID}/`, { headers })
+  expect([file.status, file.headers.get('content-type')]).toEqual([
+    200,
+    'image/jpeg'
+  ])
+  const upload = await fetch(`${server.origin}/base/`, {
+    method: 'POST',
+    headers: { accept: headers.accept },
+    body: fileUploadBody()
+  })
+  expect(await upload.json()).toHaveProperty('file')
 })
 
 it('answers 502 for a path no route handles, naming it only in the log', async () => {

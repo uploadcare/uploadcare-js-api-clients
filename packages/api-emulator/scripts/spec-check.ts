@@ -1,24 +1,30 @@
 /**
- * Drift detector: downloads the published Upload API OpenAPI document and exits
- * non-zero if it differs from the committed snapshot, without writing anything.
- * Needs network and a fresh presigned URL, so it is never run as part of `npm
+ * Drift detector: downloads a published OpenAPI document (the Upload API's by
+ * default) and exits non-zero if it differs from the committed snapshot, without writing anything.
+ * Needs network and a fresh URL, so it is never run as part of `npm
  * test`, the build, or CI's default path — only by hand, when someone wants to
  * know whether the API moved.
  *
- * Usage: npm run spec:check -- <presigned-url>
+ * Usage: npm run spec:check -- <url> [upload-api|rest-api]
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { fetchSpec, formatWithOxfmt, requireUrlArg } from './spec-lib.ts'
+import {
+  fetchSpec,
+  formatWithOxfmt,
+  requireUrlArg,
+  specNameOf
+} from './spec-lib.ts'
 
 const url = requireUrlArg('spec:check', process.argv)
+const name = specNameOf(process.argv)
 const specPath = path.join(
   import.meta.dirname,
   '..',
   'test',
   'specs',
-  'upload-api.json'
+  `${name}.json`
 )
 const committed = readFileSync(specPath, 'utf8')
 
@@ -39,12 +45,12 @@ try {
 
 if (fresh !== committed) {
   console.error(
-    `test/specs/upload-api.json is stale (published info.version is ${version}). ` +
-      'Run `npm run spec:refresh -- <url>` and commit the result.'
+    `test/specs/${name}.json is stale (published info.version is ${version}). ` +
+      `Run \`npm run spec:refresh -- <url> ${name}\` and commit the result.`
   )
   process.exit(1)
 }
 
 console.log(
-  `test/specs/upload-api.json matches the published spec (info.version ${version}).`
+  `test/specs/${name}.json matches the published spec (info.version ${version}).`
 )

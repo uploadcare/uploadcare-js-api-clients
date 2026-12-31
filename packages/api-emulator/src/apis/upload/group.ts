@@ -4,6 +4,7 @@ import { protect } from './auth.js'
 import {
   fileInfo,
   fileOf,
+  isVisibleTo,
   nextUuid,
   sessionOf,
   type GroupMember,
@@ -80,11 +81,22 @@ const groupEnvelope = (
   files_count: members.length,
   cdn_url: `https://ucarecdn.com/${id}/`,
   url: `https://api.uploadcare.com/groups/${id}/`,
-  files: members.map(({ uuid, effects }) => ({
-    ...fileInfo(session.files.get(uuid) ?? stubFile(uuid)),
-    default_effects: effects
-  }))
+  // A deleted file leaves a `null` behind, as the spec says.
+  files: members.map(({ uuid, effects }) =>
+    session.removed.has(uuid)
+      ? null
+      : {
+          ...fileInfo(session.files.get(uuid) ?? stubFile(uuid)),
+          default_effects: effects
+        }
+  )
 })
+
+/** `id`'s group as `publicKey`'s project sees it. */
+const groupOf = (session: Session, id: string, publicKey: string | null) => {
+  const group = session.groups.get(id)
+  return group && isVisibleTo(group, publicKey) ? group : undefined
+}
 
 export const groupRoutes: Route[] = [
   route(
@@ -121,11 +133,14 @@ export const groupRoutes: Route[] = [
           )
         members.push(parsed)
       }
-      const isKnown = ({ uuid }: GroupMember) =>
-        fileOf(session, uuid, publicKey) !== undefined ||
-        session.groups.has(uuid)
-
-      if (!members.every(isKnown))
+      const found = members.map(
+        ({ uuid }) =>
+          fileOf(session, uuid, publicKey) ?? groupOf(session, uuid, publicKey)
+      )
+      // A token without a known key sees every project's files, so the group
+      // belongs to the one its private files are from: there can't be two.
+      const owners = new Set(found.flatMap((member) => member?.publicKey ?? []))
+      if (found.includes(undefined) || owners.size > 1)
         // schema: groupFilesNotFoundError
         return apiError(
           request,
@@ -135,14 +150,15 @@ export const groupRoutes: Route[] = [
         )
 
       const id = `${nextUuid(session)}~${members.length}`
-      session.groups.set(id, members)
+      const [owner = null] = owners
+      session.groups.set(id, { publicKey: publicKey ?? owner, members })
       return Response.json(groupEnvelope(session, id, members))
     })
   ),
   route(
     'GET',
     '/group/info/',
-    protect(({ request }) => {
+    protect(({ request, publicKey }) => {
       const session = sessionOf(request)
       const params = new URL(request.url).searchParams
       const id = params.get('group_id')
@@ -155,8 +171,8 @@ export const groupRoutes: Route[] = [
           'GroupIdRequiredError'
         )
 
-      const members = session.groups.get(id)
-      if (!members)
+      const group = groupOf(session, id, publicKey)
+      if (!group)
         // schema: groupNotFoundError
         return apiError(
           request,
@@ -165,7 +181,7 @@ export const groupRoutes: Route[] = [
           'GroupNotFoundError'
         )
 
-      return Response.json(groupEnvelope(session, id, members))
+      return Response.json(groupEnvelope(session, id, group.members))
     })
   )
 ]

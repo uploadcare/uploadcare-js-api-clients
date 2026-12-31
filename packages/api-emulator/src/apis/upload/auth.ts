@@ -31,6 +31,10 @@ const ALLOWED_PUBLIC_KEYS = [
   'secret_public_key'
 ]
 
+/** Whether `publicKey` is one of the projects `session` knows. */
+export const isKnownPublicKey = (session: Session, publicKey: string) =>
+  ALLOWED_PUBLIC_KEYS.includes(publicKey) || session.publicKeys.has(publicKey)
+
 /**
  * The Upload API checks the public key before it looks at anything else in the
  * request, so an unrelated 404 never masks a missing or invalid key.
@@ -49,10 +53,7 @@ const requirePublicKey = (
       `${paramName} is required.`,
       'ProjectPublicKeyRequiredError'
     )
-  if (
-    !ALLOWED_PUBLIC_KEYS.includes(publicKey) &&
-    !session.publicKeys.has(publicKey)
-  )
+  if (!isKnownPublicKey(session, publicKey))
     // schema: publicKeyInvalidError / uploadcarePublicKeyInvalidError
     return apiError(
       request,
@@ -305,7 +306,9 @@ const authorize = async (
 
 /**
  * Puts the Upload API's gate in front of `handler`, which then gets the
- * request's public key too (`null` when a Bearer token stood in for it).
+ * request's public key too: its project. `null` for a Bearer token sent without
+ * a key, or with one nobody knows: a token doesn't name its project here, so
+ * such a request sees every file, and what it uploads is every project's.
  *
  * `paramName` is both where the key is read from and the name a missing or
  * invalid one is reported under: `UPLOADCARE_PUB_KEY` for `/base/` and the
@@ -325,5 +328,10 @@ export const protect =
     const query = new URL(context.request.url).searchParams
     const field = (name: string) => body.get(name) ?? query.get(name)
     const rejection = await authorize(context.request, field, paramName)
-    return rejection ?? handler({ ...context, publicKey: field(paramName) })
+    if (rejection) return rejection
+    const publicKey = field(paramName)
+    const isKnown =
+      publicKey !== null &&
+      isKnownPublicKey(sessionOf(context.request), publicKey)
+    return handler({ ...context, publicKey: isKnown ? publicKey : null })
   }

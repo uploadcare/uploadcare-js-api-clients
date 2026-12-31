@@ -3,7 +3,7 @@
  * `session.on()` scenarios and/or session settings, for a case a test can't
  * reach through the real API's own inputs.
  */
-import { isRecord } from './core/body.js'
+import { bodyThenQuery, formFields, isRecord } from './core/body.js'
 import { apiError } from './core/responses.js'
 import type { ScenarioHandler, ScenarioMatch } from './core/scenarios.js'
 import type { EmulatorSession } from './session.js'
@@ -60,6 +60,15 @@ export type PresetArgs = {
    * file is stored.
    */
   derivativeFailure: { code: DerivativeFailureCode }
+  /**
+   * The search index lags: the next `times` (1) searches the API accepts see
+   * the files, tags and metadata as they are now, not as they are by then. A
+   * file deleted in the meantime is left out of its page, which can be short or
+   * empty while `next` is set, and off `total` on that page alone. A search for
+   * nothing but a uuid finds its file anyway at offset 0, and doesn't count as
+   * one of them then.
+   */
+  searchLag: { times?: number } | undefined
 }
 
 const DERIVATIVE_FAILURES = {
@@ -136,8 +145,9 @@ const hostNotFound = (
   handle: EmulatorSession,
   { sourceUrl }: NonNullable<PresetArgs['hostNotFound']> = {}
 ) => {
-  handle.on('POST /from_url/', ({ request }) => {
-    const source = queryOf(request, 'source_url')
+  handle.on('POST /from_url/', async ({ request }) => {
+    const params = bodyThenQuery(request, await formFields(request))
+    const source = params.get('source_url')
     if (!source || (sourceUrl !== undefined && source !== sourceUrl))
       return undefined
     // schema: hostnameNotFoundError
@@ -242,6 +252,18 @@ const derivativeFailure = (
     })
 }
 
+const searchLag = (
+  session: Session,
+  { times = 1 }: NonNullable<PresetArgs['searchLag']> = {}
+) => {
+  if (!(Number.isInteger(times) && times > 0))
+    throw new TypeError(`times is a positive integer, got ${times}`)
+  session.searchIndex = {
+    files: Array.from(session.files.values(), (file) => ({ ...file })),
+    searches: times
+  }
+}
+
 type Preset<N extends PresetName> = (
   session: Session,
   handle: EmulatorSession,
@@ -256,7 +278,8 @@ const PRESETS: { [N in PresetName]: Preset<N> } = {
   storedFile: (session, _, args) => storedFile(session, args),
   derivativesDisabled: (_, handle) => derivativesDisabled(handle),
   derivativesInstant: (_, handle) => derivativesInstant(handle),
-  derivativeFailure: (_, handle, args) => derivativeFailure(handle, args)
+  derivativeFailure: (_, handle, args) => derivativeFailure(handle, args),
+  searchLag: (session, _, args) => searchLag(session, args)
 }
 
 export const applyPreset = <N extends PresetName>(
