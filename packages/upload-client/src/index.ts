@@ -68,6 +68,7 @@ export {
   Metadata,
   Tags,
   ContentInfo,
+  ContentVideoInfo,
   ImageInfo,
   MimeInfo,
   VideoInfo,
