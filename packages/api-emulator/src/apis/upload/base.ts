@@ -43,17 +43,9 @@ export const baseRoutes: Route[] = [
           'RequestSizeLimitExceededError'
         )
 
-      // The answer has room for one uuid per field. The docs ask for a field
-      // per file, but not what happens otherwise: the sentence is our own.
-      if (new Set(parts.map(([field]) => field)).size < parts.length)
-        return apiError(
-          request,
-          400,
-          'Every file needs a form field name of its own.'
-        )
-
+      // The last file of a field is the one that counts, like in the API.
       const files = await Promise.all(
-        parts.map(async ([field, part]) => ({
+        [...new Map(parts)].map(async ([field, part]) => ({
           field,
           name: part.name,
           mimeType: part.type || 'application/octet-stream',

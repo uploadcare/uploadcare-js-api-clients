@@ -524,21 +524,31 @@ error, and Bearer-token verification below.
 ### Bearer tokens
 
 A protected request with an `Authorization` header is checked by its token
-instead of its public key (`protect` in `src/apis/upload/auth.ts`), with the
-Upload API's rules: a non-`Bearer` header is a 401; `signature`/`expire`
-alongside a token is a 403; the token must be a JWT signed with
+(`protect` in `src/apis/upload/auth.ts`), with the Upload API's rules: a
+non-`Bearer` header is a 401; the token must be a JWT signed with
 `SIGNED_UPLOADS_SECRET_KEY` and carry a numeric `exp` (30s clock leeway),
 otherwise 401 `AccessTokenInvalidError`/`AccessTokenExpiredError`;
-`uc.restrictions.scope` items must start with `/` (401) and match the request
-path, exactly or as a `/*` prefix (403 `ScopeForbiddenError`);
+`uc.restrictions.scope` has 1 to 16 items of up to 64 characters that start with
+`/` (401), and one of them matches the request path, exactly or as a `/*` prefix
+(403 `ScopeForbiddenError`);
 `uc.restrictions.limits.operations` is counted per token, per session (403
 `OperationsLimitExceededError`), by the
 [docs' table](https://uploadcare.com/docs/api/upload/authentication/#jwt-scope):
-one for every file sent to `/base/`, one for a `/multipart/start/`, `/from_url/`
-or derivative POST, none for anything else or for a request that is refused.
-Unprotected routes (`/from_url/status/`, the part `PUT`, CDN, telemetry) ignore
-the header. Verification uses WebCrypto, which is why the package needs Node
-20+.
+one for every file kept from a `/base/` upload, one for a `/multipart/start/`,
+`/from_url/` or derivative POST, none for anything else or for a request that is
+refused. Unprotected routes (`/from_url/status/`, the part `PUT`, CDN,
+telemetry) ignore the header. Verification uses WebCrypto, which is why the
+package needs Node 20+.
+
+Where the emulator differs on purpose, so a test can tell what a client sent:
+
+- A token is checked whenever one is sent. The API ignores it, valid or not,
+  while Signed Uploads are off for the project.
+- `signature` or `expire` next to a token is a 403. On the upload endpoints the
+  API checks the signature and ignores the token.
+- A valid token stands in for the public key. The API always needs the key.
+- `iat`, a lifetime of 24 hours at most and unknown claims under `uc` aren't
+  checked. The API refuses a token that breaks these rules.
 
 ## The spec is the authority
 

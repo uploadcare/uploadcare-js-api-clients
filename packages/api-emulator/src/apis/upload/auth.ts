@@ -151,6 +151,20 @@ export const mintAuthToken = async ({
   return `${signed}.${base64url(new Uint8Array(signature))}`
 }
 
+/** Why no token may have this scope, if so. */
+const scopeProblem = (items: string[]) => {
+  if (items.length === 0) return 'can not be empty'
+  if (items.length > 16) return 'can not contain more than 16 items'
+  if (items.includes('')) return 'can not contain empty items'
+  if (items.some((item) => item.length > 64))
+    return 'can not contain items longer than 64 symbols'
+  if (items.some((item) => !item.startsWith('/')))
+    return 'items must start with `/`'
+  if (items.some((item) => item.replace(/\/\*$/, '').includes('*')))
+    return 'supports `*` only as the last symbol of an item, after a `/`'
+  return undefined
+}
+
 type Claims = {
   exp?: unknown
   uc?: { restrictions?: { scope?: unknown; limits?: { operations?: unknown } } }
@@ -167,8 +181,8 @@ type Claims = {
  *
  * `path` is the request path with a trailing slash (`/base/`), which is what
  * `uc.restrictions.scope` items match: exactly, or as a prefix when they end in
- * `/*`. A scope item not starting with `/` (a bare `*`, say) makes the whole
- * token invalid rather than simply matching nothing, as the API does.
+ * `/*`. An item that can't be one (a bare `*`, say) makes the whole token invalid
+ * rather than simply matching nothing, as the API does.
  */
 const verifyAuthToken = async (
   token: string,
@@ -189,7 +203,7 @@ const verifyAuthToken = async (
     return invalid('unreadable or not a JWT')
   }
 
-  if (protectedHeader.alg !== 'HS256') return invalid('`alg` must be HS256')
+  if (protectedHeader.alg !== 'HS256') return invalid('alg must be `HS256`')
 
   const signed = utf8(`${header}.${payload}`)
   const key = await signingKey('verify')
@@ -203,22 +217,23 @@ const verifyAuthToken = async (
   )
     return invalid('signature does not match')
 
-  if (typeof claims.exp !== 'number') return invalid('`exp` is required')
+  if (typeof claims.exp !== 'number') return invalid('exp is required')
   if (claims.exp + CLOCK_LEEWAY_SECONDS < Date.now() / 1000)
     return [401, 'Expired token.', 'AccessTokenExpiredError']
 
   const scope = claims.uc?.restrictions?.scope
   if (Array.isArray(scope)) {
     const items = scope.map(String)
-    if (items.some((item) => !item.startsWith('/')))
-      return invalid('uc.restrictions.scope items must start with `/`')
+    const problem = scopeProblem(items)
+    if (problem !== undefined)
+      return invalid(`uc.restrictions.scope ${problem}`)
     const inScope = items.some((item) =>
       item.endsWith('/*') ? path.startsWith(item.slice(0, -1)) : item === path
     )
     if (!inScope)
       return [
         403,
-        '`uc.restrictions.scope` does not allow this endpoint.',
+        `\`uc.restrictions.scope\` does not allow \`${path}\`.`,
         'ScopeForbiddenError'
       ]
   }
@@ -226,35 +241,55 @@ const verifyAuthToken = async (
   return undefined
 }
 
+/** The token of `Authorization: Bearer <token>`. */
+const bearerToken = (request: Request) =>
+  /^bearer +(\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1]
+
 /**
- * Takes `count` operations off the limit of the request's Bearer token, or
- * answers the refusal when they are more than it has left. For a route behind
- * {@link protect}, which has verified the token, to call once nothing else can
- * refuse the request: a refused one costs nothing.
- *
- * The routes that call it are the ones with a price in the table at
+ * The endpoints with a price in the table at
  * https://uploadcare.com/docs/api/upload/authentication/#jwt-scope. The rest are
  * free: `/group/` by that table, `/info/`, `/group/info/`,
  * `/multipart/complete/` and `/derivative/status/` for not being in it.
  */
-export const spendOperations = (request: Request, count = 1) => {
-  const token = request.headers.get('authorization')?.slice('Bearer '.length)
+const PRICED = [
+  '/base/',
+  '/multipart/start/',
+  '/from_url/',
+  '/derivative/image/generate/',
+  '/derivative/image/edit/'
+]
+
+/** The refusal, if the request's token has fewer than `count` operations left. */
+const refuseSpent = (request: Request, count: number) => {
+  const token = bearerToken(request)
   if (!token) return undefined
   const claims = (decodeSegment(token.split('.')[1] ?? '') ?? {}) as Claims
   const limit = claims.uc?.restrictions?.limits?.operations
-  if (typeof limit !== 'number') return undefined
+  const spent = sessionOf(request).tokenOperations.get(token) ?? 0
+  return typeof limit === 'number' && spent + count > limit
+    ? apiError(
+        request,
+        403,
+        'The operation limit of the token is exhausted.',
+        'OperationsLimitExceededError'
+      )
+    : undefined
+}
 
-  const { tokenOperations } = sessionOf(request)
-  const spent = (tokenOperations.get(token) ?? 0) + count
-  if (spent > limit)
-    return apiError(
-      request,
-      403,
-      'The operation limit of the token is exhausted.',
-      'OperationsLimitExceededError'
-    )
-  tokenOperations.set(token, spent)
-  return undefined
+/**
+ * Takes `count` operations off the limit of the request's Bearer token, or
+ * answers the refusal when they are more than it has left. For a {@link PRICED}
+ * route, behind {@link protect}, to call once nothing else can refuse the
+ * request: a refused one costs nothing.
+ */
+export const spendOperations = (request: Request, count = 1) => {
+  const token = bearerToken(request)
+  const refusal = refuseSpent(request, count)
+  if (token && !refusal) {
+    const { tokenOperations } = sessionOf(request)
+    tokenOperations.set(token, (tokenOperations.get(token) ?? 0) + count)
+  }
+  return refusal
 }
 
 /**
@@ -288,19 +323,18 @@ const authorize = async (
         'Do not use `signature` or `expire` together with a Bearer token.',
         'AccessTokenInvalidError'
       )
-    if (!authorization.startsWith('Bearer '))
+    const token = bearerToken(request)
+    if (!token)
       return apiError(
         request,
-        401,
-        'Invalid Authorization header format.',
-        'AccessTokenInvalidError'
+        ...invalid('Authorization must be `Bearer <token>`')
       )
     const { pathname } = new URL(request.url)
-    const rejection = await verifyAuthToken(
-      authorization.slice('Bearer '.length),
-      pathname.endsWith('/') ? pathname : `${pathname}/`
-    )
-    return rejection && apiError(request, ...rejection)
+    const path = pathname.endsWith('/') ? pathname : `${pathname}/`
+    const rejection = await verifyAuthToken(token, path)
+    if (rejection) return apiError(request, ...rejection)
+    // A spent token is refused before the request itself is looked at.
+    return PRICED.includes(path) ? refuseSpent(request, 1) : undefined
   }
 
   const session = sessionOf(request)

@@ -93,7 +93,7 @@ it('rejects a correctly signed token whose `alg` is not HS256', async () => {
     ),
     401,
     'AccessTokenInvalidError',
-    'Invalid token. Reason: `alg` must be HS256'
+    'Invalid token. Reason: alg must be `HS256`'
   )
 })
 
@@ -102,7 +102,7 @@ it('rejects a token without `exp`', async () => {
     await bearer(sign({})),
     401,
     'AccessTokenInvalidError',
-    /`exp` is required/
+    /^Invalid token\. Reason: exp is required$/
   )
 })
 
@@ -151,12 +151,41 @@ it('rejects a malformed scope item', async () => {
   )
 })
 
+it.each<[string, string[], string]>([
+  ['an empty scope', [], 'can not be empty'],
+  [
+    'a scope of 17 items',
+    Array.from({ length: 17 }, () => '/base/'),
+    'can not contain more than 16 items'
+  ],
+  ['an empty item', ['/base/', ''], 'can not contain empty items'],
+  [
+    'an item of 65 characters',
+    [`/${'x'.repeat(64)}`],
+    'can not contain items longer than 64 symbols'
+  ],
+  ...['/ba*', '/*/base/', '/base/**'].map(
+    (item): [string, string[], string] => [
+      item,
+      [item],
+      'supports `*` only as the last symbol of an item, after a `/`'
+    ]
+  )
+])('rejects %s', async (_, scope, reason) => {
+  await expectRejected(
+    await bearer(token({ uc: { restrictions: { scope } } })),
+    401,
+    'AccessTokenInvalidError',
+    `Invalid token. Reason: uc.restrictions.scope ${reason}`
+  )
+})
+
 it('refuses an endpoint outside the scope', async () => {
   await expectRejected(
     await bearer(token({ uc: { restrictions: { scope: ['/multipart/*'] } } })),
     403,
     'ScopeForbiddenError',
-    '`uc.restrictions.scope` does not allow this endpoint.'
+    '`uc.restrictions.scope` does not allow `/base/`.'
   )
 })
 
@@ -241,7 +270,7 @@ describe('what `limits.operations` counts', () => {
     await expectSpent(enough)
   })
 
-  it('none for a direct upload over 100 MB in all, or with two files in one field', async () => {
+  it('none for a direct upload over 100 MB in all', async () => {
     const session = resetSession()
     const before = session.files.size
     const limited = limitedTo(2)
@@ -249,24 +278,46 @@ describe('what `limits.operations` counts', () => {
     const large = form({})
     large.set('file', half, 'a')
     large.set('file2', new Blob([half, 'x']), 'b')
-    const repeated = form({})
-    repeated.append('file', new Blob(['1']), 'a')
-    repeated.append('file', new Blob(['2']), 'b')
-
-    const answers = [
-      await send(limited, 'POST', '/base/', large),
-      await send(limited, 'POST', '/base/', repeated)
-    ]
-    expect(answers.map(({ status }) => status)).toEqual([413, 400])
-    expect(await answers[0]?.text()).toBe(
-      'The size of the request is too large.'
-    )
+    const refused = await send(limited, 'POST', '/base/', large)
+    expect(refused.status).toBe(413)
+    expect(await refused.text()).toBe('The size of the request is too large.')
     expect(session.files.size).toBe(before)
 
     // Both operations are left, and 100 MB is no more than the limit.
     large.set('file2', half, 'b')
     expect((await send(limited, 'POST', '/base/', large)).status).toBe(200)
     await expectSpent(limited)
+  })
+
+  it('one for several files of one field, of which the last is kept', async () => {
+    const session = resetSession()
+    const before = session.files.size
+    const limited = limitedTo(1)
+    const repeated = form({})
+    repeated.append('file', new Blob(['1']), 'a')
+    repeated.append('file', new Blob(['22']), 'b')
+
+    const answer = await send(limited, 'POST', '/base/', repeated)
+    const { file } = (await answer.json()) as { file: string }
+    expect(session.files.size).toBe(before + 1)
+    expect(session.files.get(file)).toMatchObject({ name: 'b', size: 2 })
+    await expectSpent(limited)
+  })
+
+  it('refuses a spent token before it looks at the request, but not for a group', async () => {
+    const limited = limitedTo(1)
+    await expectUploaded(await bearer(limited))
+    for (const [path, body] of [
+      ['/base/', form({})],
+      ['/multipart/start/', start('1')],
+      ['/from_url/', null],
+      ['/derivative/image/edit/', '{}']
+    ] as const)
+      expect(await (await send(limited, 'POST', path, body)).text()).toBe(
+        'The operation limit of the token is exhausted.'
+      )
+    const group = form({ 'files[0]': DEMO_IMAGE_UUID })
+    expect((await send(limited, 'POST', '/group/', group)).status).toBe(200)
   })
 
   it('none for a file that could not be read', async () => {
@@ -382,7 +433,7 @@ it('refuses an Authorization header that is not Bearer', async () => {
     await base({ authorization: 'Basic x' }),
     401,
     'AccessTokenInvalidError',
-    'Invalid Authorization header format.'
+    'Invalid token. Reason: Authorization must be `Bearer <token>`'
   )
 })
 
@@ -436,7 +487,7 @@ it('mints with a lifetime, a token id, a scope and an operation limit', async ()
     await bearer(minted),
     403,
     'ScopeForbiddenError',
-    '`uc.restrictions.scope` does not allow this endpoint.'
+    '`uc.restrictions.scope` does not allow `/base/`.'
   )
 })
 
