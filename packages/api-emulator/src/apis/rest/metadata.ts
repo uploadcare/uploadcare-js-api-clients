@@ -1,28 +1,23 @@
 import { route, type Route } from '../../core/router.js'
-import { fileOf, type StoredFile } from '../../state/store.js'
 import {
   notFound,
-  rest,
-  type RestContext,
+  pageNotFound,
   restError,
-  restJson
+  restJson,
+  withFile
 } from './respond.js'
 
 /** https://uploadcare.com/docs/file-metadata/ */
-const KEY = /^[\w.:-]{1,64}$/
-
-const withFile = (
-  handler: (
-    file: StoredFile,
-    key: string,
-    context: RestContext
-  ) => Response | Promise<Response>
-) =>
-  rest((context) => {
-    const { params, session, publicKey } = context
-    const file = fileOf(session, params.uuid ?? '', publicKey)
-    return file ? handler(file, params.key ?? '', context) : notFound()
-  })
+const problemOf = (key: string, value: unknown) => {
+  if (key.length > 64)
+    return `Length of key \`${key}\` is exceeded. The limit is 64.`
+  if (typeof value !== 'string')
+    return `Invalid value type of key \`${key}\`. Expected string.`
+  if (!value) return `Value of key \`${key}\` can not be empty.`
+  if (value.length > 512)
+    return `Value length of key \`${key}\` is exceeded. The limit is 512.`
+  return undefined
+}
 
 export const metadataRoutes: Route[] = [
   route(
@@ -33,7 +28,7 @@ export const metadataRoutes: Route[] = [
   route(
     'GET',
     '/files/:uuid/metadata/:key/',
-    withFile((file, key) =>
+    withFile((file, { params: { key = '' } }) =>
       Object.hasOwn(file.metadata, key)
         ? restJson(file.metadata[key])
         : notFound()
@@ -42,20 +37,20 @@ export const metadataRoutes: Route[] = [
   route(
     'PUT',
     '/files/:uuid/metadata/:key/',
-    withFile(async (file, key, { request }) => {
+    withFile(async (file, { request, params: { key = '' } }) => {
+      if (!/^[\w.:-]+$/.test(key)) return pageNotFound()
       const value: unknown = await request.json().catch(() => undefined)
-      if (!KEY.test(key)) return notFound()
-      if (typeof value !== 'string' || !value || value.length > 512)
-        return restError(400, 'Invalid metadata value.')
+      const problem = problemOf(key, value)
+      if (problem !== undefined) return restError(400, problem)
       // A new object: `searchLag` keeps the old one.
-      file.metadata = { ...file.metadata, [key]: value }
+      file.metadata = { ...file.metadata, [key]: String(value) }
       return restJson(value)
     })
   ),
   route(
     'DELETE',
     '/files/:uuid/metadata/:key/',
-    withFile((file, key) => {
+    withFile((file, { params: { key = '' } }) => {
       const { [key]: _, ...others } = file.metadata
       file.metadata = others
       return new Response(null, { status: 204 })

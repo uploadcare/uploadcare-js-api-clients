@@ -1,7 +1,8 @@
 # @uploadcare/api-emulator
 
-An in-process, stateful emulator of the Uploadcare Upload API, for tests that
-need real request/response round-trips without hitting the network.
+An in-process, stateful emulator of the Uploadcare Upload API, CDN and (for
+files) REST API, for tests that need real request/response round-trips without
+hitting the network.
 
 ## Browser-safe by design
 
@@ -51,7 +52,9 @@ fixed strings, with the method, path and error logged to the console.
 
 `handle(request)` returns `Response | undefined`. `undefined` means "not an
 endpoint this emulator implements," so the caller decides what happens next
-— this is the shape Playwright's `page.route` wants. `handle` needs a real
+— this is the shape Playwright's `page.route` wants. It never means that for
+`api.uploadcare.com`: a path [the REST API](#the-rest-api) has but the emulator
+lacks is answered with a 501. `handle` needs a real
 WHATWG `Request`, not Playwright's own request object (its `.url` is a
 method, not a string, and it has no `.headers`/`.arrayBuffer()` of the web
 shape), so the route handler builds one first:
@@ -137,14 +140,15 @@ emulator per page.
 semver promise; it is tested against `msw` 3.0.x. `./msw` uses only MSW's
 stable `http`/`passthrough` API and works with any `msw` 3.
 
-Where a request goes depends on its host, since `handle` routes by path alone:
+Where a request goes depends on its host, since `handle` routes everything but
+the REST API by path alone:
 
-- Uploadcare's hosts (`upload.uploadcare.com`, `ucarecdn.com`, `ucarecd.net`
+- Uploadcare's hosts (`upload.uploadcare.com`, `api.uploadcare.com`, `ucarecdn.com`, `ucarecd.net`
   and its `<prefix>.ucarecd.net` subdomains, `tlm.uploadcare.com`) and any
   `cdnHosts` you pass are emulated. A path the emulator has no route for
   fails as a network error, with a `console.warn` naming the method and URL,
   rather than reaching the real API.
-- Any other Uploadcare host (`api.uploadcare.com`, `<sub>.ucarecdn.com`, …)
+- Any other Uploadcare host (`social.uploadcare.com`, `<sub>.ucarecdn.com`, …)
   fails as a network error with a `console.error`, whatever `unhandled` says.
 - The page's own origin (the dev server) always passes through.
 - Any other origin follows `unhandled`. `'error'`, the default, fails it as a
@@ -326,7 +330,9 @@ metadata), `POST /from_url/` / `GET /from_url/status/`, `POST /group/` /
 `GET /group/info/`, and multipart upload (`POST /multipart/start/`, the part
 `PUT`, `POST /multipart/complete/`) all exist today, and so does the CDN. A
 part `PUT` carrying an `Authorization` header fails as a network error, as the
-real presigned storage URL does.
+real presigned storage URL does. All three kinds of upload keep the
+`metadata[<key>]` and `tags` sent with them; metadata isn't held to the API's
+limits.
 
 So do the AI derivative endpoints, `POST /derivative/image/generate/`,
 `POST /derivative/image/edit/` and `GET /derivative/status/`
@@ -371,6 +377,35 @@ and the emulator agree, not that either matches production.
   `job_not_found`. The client sends `Accept: application/json` instead of
   `jsonerrors=1`, so with no `jsonerrors` parameter that header alone asks
   for the envelope on every route; an explicit `jsonerrors` still wins.
+
+## The REST API
+
+`https://api.uploadcare.com`, version 0.7, for files. It works on the session's
+own files, so what a test uploads is there at once, with its metadata and tags,
+and `@uploadcare/rest-client` runs against it unchanged (its `npm test` does).
+
+| Endpoint                                              | Notes                                                                             |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `GET /files/`                                         | `limit`, `ordering`, `stored`, `removed`, and paging by `next`/`previous`         |
+| `GET /files/<uuid>/`                                  | `include=appdata` answers what a test put in `session.files.get(uuid).appdata`    |
+| `PUT`, `DELETE /files/<uuid>/storage/`                | A deleted file moves to `session.removed`: the CDN and Upload API stop finding it |
+| `PUT`, `DELETE /files/storage/`                       | Up to 100 files                                                                   |
+| `POST /files/local_copy/`                             | Effects in `source` are ignored: the copy has the original's bytes                |
+| `GET /files/<uuid>/metadata/`, and `/metadata/<key>/` | `PUT` and `DELETE` one key                                                        |
+| `GET`, `PUT`, `PATCH /files/<uuid>/tags/`             |                                                                                   |
+| `POST /files/search/`                                 | Full text is a plain substring match; `fuzziness` changes nothing                 |
+
+Webhooks, groups, conversion, add-ons, remote copy and project info aren't
+there yet. They answer `501`, with a `detail` naming the method and URL, and
+never reach the real API.
+
+A request needs an `Authorization` header, `Uploadcare.Simple <public>:<secret>`
+or the signed `Uploadcare <public>:<signature>`, with a public key the emulator
+[knows](#what-stays-the-real-api). The secret and the signature aren't checked.
+
+In `handle` and everything built on it, these routes answer on
+`api.uploadcare.com` only, so an app's own `/files/` is left alone. `./listen`
+has one origin for every API and goes by path: point `apiBaseURL` at it.
 
 ## The CDN
 
@@ -487,6 +522,7 @@ union; `PresetArgs` types each one's args.
 | `derivativesDisabled` | none                                       | Both derivative POSTs answer `403 derivative_disabled`.                                                                                                                                                                       |
 | `derivativesInstant`  | none                                       | A derivative status poll answers the job's terminal frame, for a client that polls on an interval it can't shorten. It wraps the scenarios registered before it: after `derivativeFailure`, the error comes on the first poll. |
 | `derivativeFailure`   | `{ code }`                                 | Every derivative job started after it reports `processing` once, then an `error` frame (`error_source: 'ai_gateway'`) with `code`: `content_moderated` or `provider_unavailable`. No file is stored.                        |
+| `searchLag`           | `{ times? }`                               | REST search answers from the files as they are now, for the next `times` searches or until the session is reset: a new file isn't found, a deleted one leaves a short page. The real index lags by some 16 to 32 seconds.   |
 
 A `publicKey` models project ownership: it scopes the preset to that one
 project, and adds the project to the session's known keys. Without one, the
@@ -538,8 +574,9 @@ which is why the package needs Node 20+.
 
 ## The spec is the authority
 
-Response shapes are validated in tests against Uploadcare's published Upload
-API OpenAPI document, vendored at `test/specs/upload-api.json`. See
+Response shapes are validated in tests against Uploadcare's published OpenAPI
+documents, vendored at `test/specs/upload-api.json` and
+`test/specs/rest-api.json`. See
 `test/spec.ts` for the validator and `test/spec.test.ts` for the contract
 tests.
 
@@ -553,6 +590,9 @@ npm run spec:refresh -- <presigned-url>
 # Check whether the published spec has drifted from the committed snapshot,
 # without writing anything:
 npm run spec:check -- <presigned-url>
+
+# The REST API's document has a permanent URL:
+npm run spec:refresh -- https://uploadcare.com/docs/openapi/rest-api.json rest-api
 ```
 
 Both need network and a URL that's still valid — the download link is a
@@ -610,7 +650,10 @@ CONTRACT_PUBLIC_KEY=<a project's public key> npm run test:contract
 `test:contract` sets `CONTRACT_BASE_URL` to `https://upload.uploadcare.com`.
 Run vitest on the file with `CONTRACT_BASE_URL` set yourself to point it
 anywhere else. A base URL without a key fails the run rather than skipping it.
-Every request in the file is refused before anything is stored, so a run
-leaves nothing behind in the project. In CI it's the `contract` workflow: it
+`test/rest/contract.test.ts` does the same for the REST API, and needs a
+project's `REST_CLIENT_DEFAULT_PUBLIC_KEY` and `REST_CLIENT_DEFAULT_SECRET_KEY`
+(rest-client's test project: it names two of its files).
+Every request in both files only reads, or is refused before anything is
+stored, so a run leaves nothing behind in the project. In CI it's the `contract` workflow: it
 runs on every pull request that changes the emulator, upload-client,
 api-client-utils or signed-uploads, and by hand from the Actions tab.

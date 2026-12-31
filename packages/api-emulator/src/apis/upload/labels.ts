@@ -1,5 +1,5 @@
 import { apiError } from '../../core/responses.js'
-import { normalizeTags, tagsProblem } from '../../state/tags.js'
+import { normalizeTags, tagProblem, tooManyTags } from '../../state/tags.js'
 
 /**
  * The `metadata[<key>]` and `tags` (comma-separated) fields of an upload, or
@@ -18,7 +18,7 @@ export const labelsOf = (
     if (key !== undefined) metadata[key] = value
     if (name === 'tags') tags = normalizeTags(value.split(','))
   }
-  const problem = tagsProblem(tags)
+  const problem = tooManyTags(tags) ?? tags.map(tagProblem).find(Boolean)
   return problem === undefined
     ? { metadata, tags }
     : apiError(request, 400, problem, 'UploadViewsError')

@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { createFetch, DEMO_IMAGE_UUID, resetSession } from '../../src/index.js'
 
 /**
@@ -49,7 +49,8 @@ const request = async (
     body: body === undefined ? null : JSON.stringify(body)
   })
   const text = await response.text()
-  return { status: response.status, body: text && JSON.parse(text) }
+  const isJson = response.headers.get('content-type')?.includes('json')
+  return { status: response.status, body: isJson ? JSON.parse(text) : text }
 }
 
 beforeEach(() => {
@@ -57,6 +58,21 @@ beforeEach(() => {
 })
 
 const NOT_FOUND = { detail: 'Not found.' }
+const PAGE_NOT_FOUND = '<h1>Page not found</h1>'
+const NOT_A_LIST = 'Expected a list of items but got type "str".'
+const BAD_TAG =
+  'Tag contains invalid characters. Allowed: Latin letters, digits, hyphen, underscore, dot.'
+const NO_CRITERION = {
+  non_field_errors: ['At least one search criterion must be specified.']
+}
+const NO_OPERATOR = { non_field_errors: ['At least one operator is required.'] }
+const NO_TAGS = {
+  tags: {
+    non_field_errors: [
+      'At least one of "any", "all", "none" must be non-empty.'
+    ]
+  }
+}
 
 it.each<[string, string, unknown, number, unknown]>([
   ['GET', `/files/${UNKNOWN}/`, undefined, 404, NOT_FOUND],
@@ -69,53 +85,107 @@ it.each<[string, string, unknown, number, unknown]>([
   ['PUT', `/files/${UNKNOWN}/metadata/key/`, 'value', 404, NOT_FOUND],
   ['DELETE', `/files/${UNKNOWN}/metadata/key/`, undefined, 404, NOT_FOUND],
   ['DELETE', `/files/${LABELED}/metadata/no-such-key/`, undefined, 204, ''],
-  ['PUT', `/files/${LABELED}/metadata/key/`, '', 400, 'empty value'],
-  ['PUT', `/files/${LABELED}/metadata/key/`, 5, 400, 'number'],
+  [
+    'PUT',
+    `/files/${LABELED}/metadata/key/`,
+    '',
+    400,
+    { detail: 'Value of key `key` can not be empty.' }
+  ],
+  [
+    'PUT',
+    `/files/${LABELED}/metadata/key/`,
+    5,
+    400,
+    { detail: 'Invalid value type of key `key`. Expected string.' }
+  ],
   [
     'PUT',
     `/files/${LABELED}/metadata/key/`,
     'x'.repeat(513),
     400,
-    'long value'
+    { detail: 'Value length of key `key` is exceeded. The limit is 512.' }
   ],
-  ['PUT', `/files/${LABELED}/metadata/a%20b/`, 'value', 404, 'bad key'],
+  ['PUT', `/files/${LABELED}/metadata/a%20b/`, 'value', 404, PAGE_NOT_FOUND],
+  ['PUT', `/files/${UNKNOWN}/metadata/key/`, '', 404, NOT_FOUND],
   [
     'PUT',
     `/files/${LABELED}/metadata/${'k'.repeat(65)}/`,
     'value',
-    404,
-    'long key'
+    400,
+    {
+      detail: `Length of key \`${'k'.repeat(65)}\` is exceeded. The limit is 64.`
+    }
   ],
   ['GET', `/files/${UNKNOWN}/tags/`, undefined, 404, NOT_FOUND],
   ['PUT', `/files/${UNKNOWN}/tags/`, { tags: [] }, 404, NOT_FOUND],
-  ['PUT', `/files/${FILE}/tags/`, {}, 400, 'no tags'],
-  ['PUT', `/files/${FILE}/tags/`, { tags: 'cat' }, 400, 'not a list'],
-  ['PUT', `/files/${FILE}/tags/`, { tags: [5, null] }, 400, 'not strings'],
-  ['PUT', `/files/${FILE}/tags/`, { tags: ['two words'] }, 400, 'bad tag'],
-  ['PATCH', `/files/${FILE}/tags/`, { add: ['two words'] }, 400, 'bad tag'],
-  ['PATCH', `/files/${FILE}/tags/`, { add: ['x'.repeat(101)] }, 400, 'long'],
-  ['PATCH', `/files/${FILE}/tags/`, { add: 'cat' }, 400, 'not a list'],
+  ['PUT', `/files/${UNKNOWN}/tags/`, {}, 404, NOT_FOUND],
+  [
+    'PUT',
+    `/files/${FILE}/tags/`,
+    {},
+    400,
+    { tags: ['This field is required.'] }
+  ],
+  ['PUT', `/files/${FILE}/tags/`, { tags: 'cat' }, 400, { tags: [NOT_A_LIST] }],
+  [
+    'PUT',
+    `/files/${FILE}/tags/`,
+    { tags: [5, null] },
+    400,
+    { tags: { 0: ['Not a valid string.'], 1: ['This field may not be null.'] } }
+  ],
+  [
+    'PUT',
+    `/files/${FILE}/tags/`,
+    { tags: ['two words'] },
+    400,
+    { tags: { 0: [BAD_TAG] } }
+  ],
+  [
+    'PATCH',
+    `/files/${FILE}/tags/`,
+    { add: ['two words'] },
+    400,
+    { add: { 0: [BAD_TAG] } }
+  ],
+  [
+    'PATCH',
+    `/files/${FILE}/tags/`,
+    { add: ['x'.repeat(101)] },
+    400,
+    { add: { 0: ['Tag too long: 101 chars (max 100).'] } }
+  ],
+  ['PATCH', `/files/${FILE}/tags/`, { add: 'cat' }, 400, { add: [NOT_A_LIST] }],
   [
     'PATCH',
     `/files/${FILE}/tags/`,
     { add: Array.from({ length: 51 }, (_, index) => `t${index}`) },
     400,
-    'too many'
+    // The file's own tags count too.
+    { detail: expect.stringMatching(/^Too many tags: \d+ \(max 50\)\.$/) }
   ],
-  ['PUT', '/files/storage/', {}, 400, { detail: 'Expected list of UUIDs' }],
+  [
+    'PUT',
+    `/files/${FILE}/tags/`,
+    { tags: Array.from({ length: 51 }, (_, index) => `t${index}`) },
+    400,
+    { detail: 'Too many tags: 51 (max 50).' }
+  ],
+  ['PUT', '/files/storage/', {}, 400, { detail: 'Expected list of UUIDs.' }],
   [
     'PUT',
     '/files/storage/',
     [],
     400,
-    { detail: 'List of UUIDs can not be empty' }
+    { detail: 'List of UUIDs can not be empty.' }
   ],
   [
     'DELETE',
     '/files/storage/',
-    Array.from({ length: 101 }, () => UNKNOWN),
+    Array.from({ length: 101 }, (_, index) => `nope-${index}`),
     400,
-    { detail: 'Maximum UUIDs per request is exceeded. The limit is 100' }
+    { detail: 'Maximum UUIDs per request is exceeded. The limit is 100.' }
   ],
   [
     'PUT',
@@ -128,15 +198,49 @@ it.each<[string, string, unknown, number, unknown]>([
       result: []
     }
   ],
-  ['POST', '/files/local_copy/', {}, 400, 'no source'],
-  ['POST', '/files/local_copy/', { source: 'nope' }, 400, 'bad source'],
-  ['POST', '/files/local_copy/', { source: UNKNOWN }, 400, 'unknown source'],
-  ['GET', '/files/?limit=0', undefined, 400, 'limit 0'],
-  ['GET', '/files/?limit=1001', undefined, 400, 'limit 1001'],
-  ['GET', '/files/?limit=x', undefined, 400, 'limit x'],
-  ['GET', '/files/?limit=1&ordering=size', undefined, 400, 'ordering'],
-  ['GET', '/files/?limit=1&stored=maybe', undefined, 400, 'stored'],
-  ['GET', '/files/?limit=1&from=nope', undefined, 400, 'from']
+  [
+    'POST',
+    '/files/local_copy/',
+    {},
+    400,
+    { detail: '"source" parameter is required.' }
+  ],
+  [
+    'POST',
+    '/files/local_copy/',
+    { source: 'nope' },
+    400,
+    { detail: 'Bad "source" parameter. Use UUID or CDN URL.' }
+  ],
+  ['POST', '/files/local_copy/', { source: UNKNOWN }, 404, NOT_FOUND],
+  [
+    'GET',
+    '/files/?limit=1&ordering=size',
+    undefined,
+    400,
+    { detail: 'ordering `size` is not supported' }
+  ],
+  [
+    'GET',
+    '/files/?limit=1&stored=maybe',
+    undefined,
+    400,
+    { detail: '"stored" parameter should be "true" or "false".' }
+  ],
+  [
+    'GET',
+    '/files/?limit=1&removed=maybe',
+    undefined,
+    400,
+    { detail: '"removed" parameter should be "true" or "false".' }
+  ],
+  [
+    'GET',
+    '/files/?limit=1&from=nope',
+    undefined,
+    400,
+    { detail: "'nope' is not valid iso8601 datetime." }
+  ]
 ])('%s %s %j', async (method, path, body, status, expected) => {
   const actual = await request(method, path, body)
   // A list that wasn't refused after all: its files are nobody's business.
@@ -145,26 +249,38 @@ it.each<[string, string, unknown, number, unknown]>([
 })
 
 it.each<[string, unknown, unknown]>([
-  [
-    '',
-    {},
-    { non_field_errors: ['At least one search criterion must be specified.'] }
-  ],
+  ['', {}, NO_CRITERION],
   ['', { query: 'abc' }, { query: ['Must be at least 4 characters.'] }],
-  ['', { query: 5 }, 'query number'],
+  ['', { query: 5 }, { query: ['Must be at least 4 characters.'] }],
   [
     '',
     { phrase: { original_filename: 'abc' } },
     { phrase: { original_filename: ['Must be at least 4 characters.'] } }
   ],
-  ['', { phrase: {} }, 'empty phrase'],
-  ['', { phrase: 'text' }, 'phrase text'],
-  ['', { phrase: { nope: 'text' } }, 'unknown phrase'],
-  ['', { exact: {} }, 'empty exact'],
-  ['', { exact: { uuid: [] } }, 'empty exact list'],
-  ['', { exact: { uuid: 'x' } }, 'exact text'],
-  ['', { exact: { uuid: ['nope'] } }, 'exact bad uuid'],
-  ['', { exact: { nope: ['x'] } }, 'unknown exact'],
+  ['', { phrase: {} }, NO_CRITERION],
+  [
+    '',
+    { phrase: 'text' },
+    {
+      phrase: {
+        non_field_errors: ['Invalid data. Expected a dictionary, but got str.']
+      }
+    }
+  ],
+  ['', { phrase: { nope: 'text' } }, NO_CRITERION],
+  ['', { exact: {} }, NO_CRITERION],
+  [
+    '',
+    { exact: { uuid: [] } },
+    { exact: { uuid: ['Ensure this field has at least 1 elements.'] } }
+  ],
+  ['', { exact: { uuid: 'x' } }, { exact: { uuid: [NOT_A_LIST] } }],
+  [
+    '',
+    { exact: { uuid: ['nope'] } },
+    { exact: { uuid: { 0: ['Must be a valid UUID.'] } } }
+  ],
+  ['', { exact: { nope: ['x'] } }, NO_CRITERION],
   [
     '',
     {
@@ -177,25 +293,59 @@ it.each<[string, unknown, unknown]>([
       ]
     }
   ],
-  ['', { size: {} }, 'empty size'],
-  ['', { size: 5 }, 'size number'],
-  ['', { size: { gt: 'x' } }, 'size gt x'],
-  ['', { size: { nope: 5 } }, 'size unknown'],
-  ['', { datetime_uploaded: {} }, 'empty date'],
-  ['', { datetime_uploaded: { gt: 'x' } }, 'date gt x'],
+  ['', { size: {} }, { size: NO_OPERATOR }],
+  [
+    '',
+    { size: 5 },
+    {
+      size: {
+        non_field_errors: ['Invalid data. Expected a dictionary, but got int.']
+      }
+    }
+  ],
+  [
+    '',
+    { size: { gt: 'x' } },
+    { size: { gt: ['A valid integer is required.'] } }
+  ],
+  ['', { size: { nope: 5 } }, { size: NO_OPERATOR }],
+  ['', { datetime_uploaded: {} }, { datetime_uploaded: NO_OPERATOR }],
+  [
+    '',
+    { datetime_uploaded: { gt: 'x' } },
+    {
+      datetime_uploaded: {
+        gt: [
+          'Datetime has wrong format. Use one of these formats instead: YYYY-MM-DDThh:mm[:ss[.uuuuuu]][+HH:MM|-HH:MM|Z].'
+        ]
+      }
+    }
+  ],
   ['', { is_image: 'yes' }, { is_image: 'Must be a boolean value.' }],
-  ['', { fuzziness: 'maybe', is_image: true }, 'fuzziness'],
-  ['', { tags: {} }, 'empty tags'],
-  ['', { tags: { any: [] } }, 'empty any'],
-  ['', { tags: { any: [' '] } }, 'blank any'],
-  ['', { tags: { any: 'cat' } }, 'any text'],
+  [
+    '',
+    { fuzziness: 'maybe', is_image: true },
+    { fuzziness: ['Must be a valid boolean.'] }
+  ],
+  ['', { tags: {} }, NO_TAGS],
+  ['', { tags: { any: [] } }, NO_TAGS],
+  [
+    '',
+    { tags: { any: [' '] } },
+    { tags: { any: { 0: ['This field may not be blank.'] } } }
+  ],
+  ['', { tags: { any: 'cat' } }, { tags: { any: [NOT_A_LIST] } }],
   [
     '',
     { tags: { any: Array.from({ length: 51 }, () => 'cat') } },
     { tags: { any: ['Ensure this field has no more than 50 elements.'] } }
   ],
-  ['', { is_image: true, sort: [] }, 'empty sort'],
-  ['', { is_image: true, sort: 'size' }, 'sort text'],
+  [
+    '',
+    { is_image: true, sort: [] },
+    { sort: ['Ensure this field has at least 1 elements.'] }
+  ],
+  ['', { is_image: true, sort: 'size' }, { sort: [NOT_A_LIST] }],
   [
     '',
     { is_image: true, sort: ['nope'] },
@@ -204,6 +354,11 @@ it.each<[string, unknown, unknown]>([
   [
     '',
     { is_image: true, sort: ['size', '-size'] },
+    { sort: ["Cannot use both directions for: ['size']."] }
+  ],
+  [
+    '',
+    { is_image: true, sort: ['size', 'size'] },
     { sort: ['Sort keys must be unique.'] }
   ],
   [
@@ -235,20 +390,43 @@ it.each<[string, unknown, unknown]>([
     { is_image: true },
     { offset: ['offset + limit must be <= 1000.'] }
   ],
-  ['?include=nope', { is_image: true }, 'include'],
-  ['?limit=0', { query: 'abc' }, 'both']
+  [
+    '?limit=0',
+    { query: 'abc' },
+    { limit: ['Ensure this value is greater than or equal to 1.'] }
+  ]
 ])('POST /files/search/%s %j', async (query, body, errors) => {
   const actual = await request('POST', `/files/search/${query}`, body)
   if (actual.body?.results) actual.body = 'a page'
   expect(actual).toEqual({ status: 400, body: errors })
 })
 
-it('refuses a request for no version of the API', async () => {
-  const accept = async (value: string) =>
-    (await request('GET', '/files/?limit=1', undefined, { accept: value }))
-      .status
-  expect(await accept('application/json')).toBe(406)
-  expect(await accept('*/*')).toBe(406)
+it('answers JSON for any version, but not a version it lacks', async () => {
+  const statuses: Record<string, number> = {}
+  for (const accept of [
+    'application/json',
+    '*/*',
+    'text/html',
+    'application/vnd.uploadcare-v0.1+json'
+  ])
+    statuses[accept] = (
+      await request('GET', '/files/?limit=1', undefined, { accept })
+    ).status
+  expect(statuses).toEqual({
+    'application/json': 200,
+    '*/*': 200,
+    'text/html': 406,
+    'application/vnd.uploadcare-v0.1+json': 406
+  })
+})
+
+it('takes a limit that makes no sense for the default', async () => {
+  const perPage: Record<string, number> = {}
+  for (const limit of ['0', 'x', '1001'])
+    perPage[limit] = (
+      await request('GET', `/files/?limit=${limit}`)
+    ).body.per_page
+  expect(perPage).toEqual({ 0: 100, x: 100, 1001: 1000 })
 })
 
 const queryOf = (link: string | null) =>
@@ -289,7 +467,8 @@ describe('pages', () => {
     const body = { size: { gt: 0 }, sort: ['datetime_uploaded'] }
     const first = await request('POST', '/files/search/?limit=1', body)
     expect(queryOf(first.body.next)).toEqual(['limit', 'offset'])
-    expect('highlight' in first.body.results[0]).toBe(false)
+    // A filter highlights nothing.
+    expect(first.body.results[0].highlight).toEqual({})
     const second = await request(
       'POST',
       '/files/search/?limit=1&offset=1',
@@ -324,20 +503,21 @@ describe('pages', () => {
       'uuid',
       'variations'
     ])
-    expect(body.appdata).toEqual({})
   })
 })
 
-describe('a deleted file', () => {
-  let uuid: string
-  beforeAll(async () => {
-    const { body } = await request('GET', '/files/?removed=true&limit=1')
-    uuid = body.results[0]?.uuid ?? ''
-  })
-  it('keeps its record, but not its tags and metadata', async () => {
-    const info = await request('GET', `/files/${uuid}/`)
-    expect([info.status, info.body.original_file_url]).toEqual([200, null])
-    expect((await request('GET', `/files/${uuid}/tags/`)).status).toBe(404)
-    expect((await request('GET', `/files/${uuid}/metadata/`)).status).toBe(404)
-  })
+it('keeps the record of a deleted file, tags and metadata included', async () => {
+  if (!isReal) await request('DELETE', `/files/${FILE}/storage/`)
+  const { body } = await request('GET', '/files/?removed=true&limit=1')
+  const uuid = body.results[0]?.uuid ?? ''
+  const info = await request('GET', `/files/${uuid}/`)
+  expect([info.status, info.body.original_file_url]).toEqual([200, null])
+  expect({
+    tags: (await request('GET', `/files/${uuid}/tags/`)).status,
+    metadata: (await request('GET', `/files/${uuid}/metadata/`)).status,
+    // Refused, but for the value: the file is found.
+    setTags: (await request('PUT', `/files/${uuid}/tags/`, {})).status,
+    setMetadata: (await request('PUT', `/files/${uuid}/metadata/key/`, ''))
+      .status
+  }).toEqual({ tags: 200, metadata: 200, setTags: 400, setMetadata: 400 })
 })

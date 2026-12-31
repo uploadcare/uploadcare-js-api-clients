@@ -1,6 +1,8 @@
 import type { RouteContext, RouteHandler } from '../../core/router.js'
 import {
   fileInfo,
+  fileOf,
+  isVisibleTo,
   sanitize,
   type Session,
   sessionOf,
@@ -10,8 +12,10 @@ import { isKnownPublicKey } from '../upload/auth.js'
 
 export const REST_HOST = 'api.uploadcare.com'
 
-/** The version the emulator speaks: asked for in `Accept`, sent back as is. */
+/** The version the emulator speaks. */
 const MEDIA_TYPE = 'application/vnd.uploadcare-v0.7+json'
+/** That version, or none in particular. */
+const ACCEPTED = /application\/(vnd\.uploadcare-v0\.7\+)?json|\*\/\*/
 
 export const restJson = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { 'content-type': MEDIA_TYPE } })
@@ -20,6 +24,13 @@ export const restError = (status: number, detail: string) =>
   restJson({ detail }, status)
 
 export const notFound = () => restError(404, 'Not found.')
+
+/** For a path the API has no route for. */
+export const pageNotFound = () =>
+  new Response('<h1>Page not found</h1>', {
+    status: 404,
+    headers: { 'content-type': 'text/html; charset=utf-8' }
+  })
 
 export const restNotImplemented = (request: Request) =>
   restError(
@@ -63,21 +74,38 @@ export const rest =
   (context) => {
     const { request } = context
     // Unlike the Upload API, this one insists on the trailing slash.
-    if (!new URL(request.url).pathname.endsWith('/'))
-      return new Response('<h1>Page not found</h1>', {
-        status: 404,
-        headers: { 'content-type': 'text/html; charset=utf-8' }
-      })
+    if (!new URL(request.url).pathname.endsWith('/')) return pageNotFound()
     const session = sessionOf(request)
     const auth = authenticate(request, session)
     if ('refusal' in auth) return restError(401, auth.refusal)
-    if (!request.headers.get('accept')?.includes(MEDIA_TYPE))
+    if (!ACCEPTED.test(request.headers.get('accept') ?? '*/*'))
       return restError(
         406,
         'Incorrect Accept header provided. Make sure to specify API version. Refer to REST API docs for details.'
       )
     return handler({ ...context, session, publicKey: auth.publicKey })
   }
+
+/** A deleted file keeps its record, so it is still found here. */
+export const recordOf = (session: Session, uuid: string, publicKey: string) => {
+  const removed = session.removed.get(uuid)
+  return removed && isVisibleTo(removed, publicKey)
+    ? removed
+    : fileOf(session, uuid, publicKey)
+}
+
+/** {@link rest} for the file in the path: a 404 when there is none. */
+export const withFile = (
+  handler: (
+    file: StoredFile,
+    context: RestContext
+  ) => Response | Promise<Response>
+) =>
+  rest((context) => {
+    const { params, session, publicKey } = context
+    const file = recordOf(session, params.uuid ?? '', publicKey)
+    return file ? handler(file, context) : notFound()
+  })
 
 /** `file` as every REST endpoint answers it. */
 export const restFile = (request: Request, file: StoredFile) => {

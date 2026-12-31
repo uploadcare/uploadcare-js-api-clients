@@ -13,20 +13,14 @@ import {
   linkTo,
   microsecondsOf,
   notFound,
+  recordOf,
   rest,
   type RestContext,
   restError,
   restFile,
-  restJson
+  restJson,
+  withFile
 } from './respond.js'
-
-/** A deleted file keeps its record, so it is still found here. */
-const recordOf = (session: Session, uuid: string, publicKey: string) => {
-  const removed = session.removed.get(uuid)
-  return removed && isVisibleTo(removed, publicKey)
-    ? removed
-    : fileOf(session, uuid, publicKey)
-}
 
 /** Storing a deleted file brings it back. */
 const storeFile = (session: Session, file: StoredFile) => {
@@ -49,26 +43,25 @@ const deleteFile = (session: Session, file: StoredFile) => {
 type Change = typeof storeFile
 
 const changeOne = (change: Change) =>
-  rest(({ request, params, session, publicKey }) => {
-    const file = recordOf(session, params.uuid ?? '', publicKey)
-    if (!file) return notFound()
+  withFile((file, { request, session }) => {
     change(session, file)
     return restJson(restFile(request, file))
   })
 
 const changeMany = (change: Change) =>
   rest(async ({ request, session, publicKey }) => {
-    const uuids: unknown = await request.json().catch(() => undefined)
-    if (!Array.isArray(uuids)) return restError(400, 'Expected list of UUIDs')
-    if (uuids.length === 0)
-      return restError(400, 'List of UUIDs can not be empty')
+    const body: unknown = await request.json().catch(() => undefined)
+    if (!Array.isArray(body)) return restError(400, 'Expected list of UUIDs.')
+    if (body.length === 0)
+      return restError(400, 'List of UUIDs can not be empty.')
+    const uuids = [...new Set(body.map(String))]
     if (uuids.length > 100)
       return restError(
         400,
-        'Maximum UUIDs per request is exceeded. The limit is 100'
+        'Maximum UUIDs per request is exceeded. The limit is 100.'
       )
     const problems: Record<string, string> = {}
-    const result = uuids.map(String).flatMap((uuid) => {
+    const result = uuids.flatMap((uuid) => {
       const file = recordOf(session, uuid, publicKey)
       if (!file) {
         problems[uuid] = UUID.test(uuid) ? 'Missing in the project' : 'Invalid'
@@ -80,16 +73,28 @@ const changeMany = (change: Change) =>
     return restJson({ status: 'ok', problems, result })
   })
 
+/** A limit that makes no sense is ignored, not refused. */
+const limitOf = (value: string | null) =>
+  value && /^\d+$/.test(value) && Number(value) > 0
+    ? Math.min(Number(value), 1000)
+    : 100
+
 const listFiles = ({ request, session, publicKey }: RestContext) => {
   const query = new URL(request.url).searchParams
-  const limit = Number(query.get('limit') ?? 100)
-  const descending = query.get('ordering') === '-datetime_uploaded'
+  const limit = limitOf(query.get('limit'))
+  const ordering = query.get('ordering') ?? 'datetime_uploaded'
+  const descending = ordering.startsWith('-')
   const from = query.get('from')
   const to = query.get('to')
   const stored = query.get('stored')
+  if (!/^-?datetime_uploaded$/.test(ordering))
+    return restError(400, `ordering \`${ordering}\` is not supported`)
+  for (const name of ['stored', 'removed'])
+    if (!['true', 'false', null].includes(query.get(name)))
+      return restError(400, `"${name}" parameter should be "true" or "false".`)
   for (const bound of [from, to])
     if (bound !== null && Number.isNaN(microsecondsOf(bound)))
-      return restError(400, 'Invalid date format.')
+      return restError(400, `'${bound}' is not valid iso8601 datetime.`)
 
   const mine = (files: Map<string, StoredFile>) =>
     [...files.values()].filter((file) => isVisibleTo(file, publicKey))
@@ -158,17 +163,19 @@ const SOURCE = /^(?:https?:\/\/[^/]+\/)?([0-9a-f-]{36})(?:\/|$)/i
 
 const copyFile = async ({ request, session, publicKey }: RestContext) => {
   const body = await jsonRecord(request)
-  const source = typeof body?.source === 'string' ? body.source : ''
-  const uuid = SOURCE.exec(source)?.[1]
-  const original = uuid && fileOf(session, uuid, publicKey)
-  if (!original) return restError(400, 'Bad `source` parameter.')
+  if (!body?.source) return restError(400, '"source" parameter is required.')
+  const uuid = typeof body.source === 'string' && SOURCE.exec(body.source)?.[1]
+  if (!uuid)
+    return restError(400, 'Bad "source" parameter. Use UUID or CDN URL.')
+  const original = fileOf(session, uuid, publicKey)
+  if (!original) return notFound()
   const copy = store(session, {
     name: original.name,
     mimeType: original.mimeType,
     bytes: original.bytes,
     publicKey: original.publicKey,
-    isStored: String(body?.store) === 'true',
-    metadata: isRecord(body?.metadata)
+    isStored: String(body.store) === 'true',
+    metadata: isRecord(body.metadata)
       ? Object.fromEntries(
           Object.entries(body.metadata).map(([key, value]) => [
             key,
@@ -203,10 +210,7 @@ export const fileRoutes: Route[] = [
   route(
     'GET',
     '/files/:uuid/',
-    rest(({ request, params, session, publicKey }) => {
-      const file = recordOf(session, params.uuid ?? '', publicKey)
-      return file ? restJson(restFile(request, file)) : notFound()
-    })
+    withFile((file, { request }) => restJson(restFile(request, file)))
   ),
   route('PUT', '/files/:uuid/storage/', changeOne(storeFile)),
   route('DELETE', '/files/:uuid/storage/', changeOne(deleteFile))

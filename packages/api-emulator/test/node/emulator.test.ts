@@ -1,3 +1,5 @@
+import type { IncomingMessage } from 'node:http'
+import https from 'node:https'
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { setupEmulator } from '../../src/node.js'
 import { sendNode, startLocalServer, uploadForm } from './helpers.js'
@@ -86,6 +88,28 @@ it('answers the REST API for an uploaded file, and says what it lacks', async ()
     status: 501,
     body: expect.stringContaining('does not implement GET')
   })
+})
+
+// node-fetch sends `Connection: close`. If the answer doesn't say it too, Node
+// reuses the socket after a 204, and the next request reaches the real API.
+it('closes the connection of a client that asks to', async () => {
+  const uuid = await upload(new Uint8Array([1]))
+  const headers = {
+    authorization: 'Uploadcare.Simple demopublickey:secret',
+    connection: 'close'
+  }
+  const url = `https://api.uploadcare.com/files/${uuid}/metadata/key/`
+
+  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+    https
+      .request(url, { method: 'DELETE', headers }, resolve)
+      .on('error', reject)
+      .end()
+  })
+  response.resume()
+
+  expect(response.statusCode).toBe(204)
+  expect(response.headers.connection).toBe('close')
 })
 
 // A DOM test environment's fetch (happy-dom) or XHR (jsdom) goes out over

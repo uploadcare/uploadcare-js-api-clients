@@ -181,7 +181,7 @@ it('stores, deletes and brings back a file', async () => {
   })
   // The record stays; the file is gone from everywhere else.
   expect(await rest('GET', `/files/${uuid}/`)).toEqual(deleted)
-  expect(await rest('GET', `/files/${uuid}/tags/`)).toEqual(NOT_FOUND)
+  expect((await rest('GET', `/files/${uuid}/tags/`)).status).toBe(200)
   expect((await call(`https://ucarecdn.com/${uuid}/`)).status).toBe(404)
   expect(
     (
@@ -228,11 +228,11 @@ it('stores and deletes in batches, naming the uuids it could not', async () => {
 })
 
 it.each([
-  [{}, 'Expected list of UUIDs'],
-  [[], 'List of UUIDs can not be empty'],
+  [{}, 'Expected list of UUIDs.'],
+  [[], 'List of UUIDs can not be empty.'],
   [
-    Array.from({ length: 101 }, () => UNKNOWN),
-    'Maximum UUIDs per request is exceeded. The limit is 100'
+    Array.from({ length: 101 }, (_, index) => `${index}`),
+    'Maximum UUIDs per request is exceeded. The limit is 100.'
   ]
 ])('refuses a bad batch (%#)', async (body, detail) => {
   expect(await rest('PUT', '/files/storage/', { body })).toEqual({
@@ -280,9 +280,11 @@ it('leaves a copy temporary unless asked, and refuses an unknown source', async 
   )
   expect(body.result.datetime_stored).toBeNull()
   expect(
-    (await rest('POST', '/files/local_copy/', { body: { source: UNKNOWN } }))
-      .status
-  ).toBe(400)
+    await rest('POST', '/files/local_copy/', {
+      body: { source: UNKNOWN },
+      offSpec: 'the real API answers 404, which the spec leaves out'
+    })
+  ).toEqual(NOT_FOUND)
 })
 
 it.each(['datetime_uploaded', '-datetime_uploaded'])(

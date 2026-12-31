@@ -4,7 +4,8 @@ import {
   fileOf,
   isVisibleTo,
   type Session,
-  type StoredFile
+  type StoredFile,
+  UUID
 } from '../../state/store.js'
 import { normalizeTags } from '../../state/tags.js'
 import {
@@ -15,7 +16,13 @@ import {
   restFile,
   restJson
 } from './respond.js'
-import { isStrings } from './tags.js'
+import {
+  type FieldErrors,
+  isStrings,
+  itemProblems,
+  listProblem,
+  typeName
+} from './validate.js'
 
 /**
  * `POST /files/search/`, by https://uploadcare.com/docs/file-search/. Full-text
@@ -35,8 +42,6 @@ type Highlight = {
  */
 type Condition = (file: StoredFile) => Highlight | boolean
 
-type FieldErrors = string | string[] | { [field: string]: FieldErrors }
-
 /** Thrown by the parsers below; `searchFiles` answers it as a 400. */
 class InvalidSearch extends Error {
   readonly errors: { [field: string]: FieldErrors }
@@ -52,10 +57,42 @@ const refuse = (field: string, errors: FieldErrors): never => {
 
 const nonField = (message: string) => ({ non_field_errors: [message] })
 
+const pythonList = (items: string[]) =>
+  `[${items.map((item) => `'${item}'`).join(', ')}]`
+
 const object = (field: string, value: unknown) =>
   isRecord(value)
     ? value
-    : refuse(field, nonField('Invalid data. Expected a dictionary.'))
+    : refuse(
+        field,
+        nonField(
+          `Invalid data. Expected a dictionary, but got ${typeName(value)}.`
+        )
+      )
+
+/** `value`, if it is a list of `min` to `max` strings without a problem. */
+const strings = (
+  value: unknown,
+  fail: (errors: FieldErrors) => never,
+  {
+    min = 0,
+    max = Infinity,
+    problemOf = () => undefined
+  }: {
+    min?: number
+    max?: number
+    problemOf?: (item: string) => string | undefined
+  } = {}
+): string[] => {
+  if (!isStrings(value)) return fail(listProblem(value))
+  const problem = itemProblems(value, problemOf)
+  if (problem !== undefined) return fail(problem)
+  if (value.length < min)
+    return fail([`Ensure this field has at least ${min} elements.`])
+  if (value.length > max)
+    return fail([`Ensure this field has no more than ${max} elements.`])
+  return value
+}
 
 const SPECIAL = /[.*+?^${}()|[\]\\]/g
 
@@ -122,7 +159,7 @@ const parseQuery = (value: unknown): Condition => {
   }
 }
 
-const parsePhrase = (value: unknown): Condition => {
+const parsePhrase = (value: unknown): Condition | undefined => {
   const searches = Object.entries(object('phrase', value)).flatMap(
     ([field, text]) => {
       const search = FULL_TEXT[field]
@@ -131,6 +168,7 @@ const parsePhrase = (value: unknown): Condition => {
       return [(file: StoredFile) => search(file, words)]
     }
   )
+  if (searches.length === 0) return undefined
   return (file) => {
     const found = searches.map((search) => search(file))
     return found.includes(undefined) ? false : Object.assign({}, ...found)
@@ -147,15 +185,22 @@ const exactValue = (file: StoredFile, field: string) => {
     : undefined
 }
 
-const parseExact = (value: unknown): Condition => {
-  const wanted = Object.entries(object('exact', value)).map(
-    ([field, values]): [string, string[]] => [
+const EXACT = /^(uuid|original_filename|detected_mime_type|metadata\[.+\])$/
+
+const parseExact = (value: unknown): Condition | undefined => {
+  const wanted = Object.entries(object('exact', value))
+    .filter(([field]) => EXACT.test(field))
+    .map(([field, values]): [string, string[]] => [
       field,
-      isStrings(values) && values.length > 0
-        ? values
-        : refuse('exact', { [field]: ['Expected a non-empty list.'] })
-    ]
-  )
+      strings(values, (errors) => refuse('exact', { [field]: errors }), {
+        min: 1,
+        problemOf: (item) =>
+          field === 'uuid' && !UUID.test(item)
+            ? 'Must be a valid UUID.'
+            : undefined
+      })
+    ])
+  if (wanted.length === 0) return undefined
   return (file) =>
     wanted.every(([field, values]) => {
       const actual = exactValue(file, field)
@@ -174,6 +219,7 @@ const parseRange = (
   field: string,
   value: unknown,
   toNumber: (bound: unknown) => number,
+  problem: string,
   actual: (file: StoredFile) => number
 ): Condition => {
   const bounds = Object.entries(object(field, value)).flatMap(
@@ -182,32 +228,34 @@ const parseRange = (
       if (!compare) return []
       const limit = toNumber(bound)
       return Number.isNaN(limit)
-        ? refuse(field, { [operator]: ['Invalid value.'] })
+        ? refuse(field, { [operator]: [problem] })
         : [(file: StoredFile) => compare(actual(file) - limit)]
     }
   )
   if (bounds.length === 0)
-    refuse(field, nonField('At least one operator must be specified.'))
+    refuse(field, nonField('At least one operator is required.'))
   return (file) => bounds.every((isWithin) => isWithin(file))
 }
 
 const parseTags = (value: unknown): Condition => {
   const given = object('tags', value)
-  const list = (name: string) => {
-    const tags = given[name] ?? []
-    if (!isStrings(tags))
-      return refuse('tags', { [name]: ['Expected a list of strings.'] })
-    if (tags.length > 50)
-      return refuse('tags', {
-        [name]: ['Ensure this field has no more than 50 elements.']
-      })
-    return normalizeTags(tags)
-  }
+  const list = (name: string) =>
+    normalizeTags(
+      strings(
+        given[name] ?? [],
+        (errors) => refuse('tags', { [name]: errors }),
+        {
+          max: 50,
+          problemOf: (tag) =>
+            tag.trim() ? undefined : 'This field may not be blank.'
+        }
+      )
+    )
   const [any, all, none] = [list('any'), list('all'), list('none')]
   if (any.length + all.length + none.length === 0)
     refuse(
       'tags',
-      nonField('At least one of any, all, none must be non-empty.')
+      nonField('At least one of "any", "all", "none" must be non-empty.')
     )
   return ({ tags }) =>
     (any.length === 0 || any.some((tag) => tags.includes(tag))) &&
@@ -215,7 +263,7 @@ const parseTags = (value: unknown): Condition => {
     !none.some((tag) => tags.includes(tag))
 }
 
-const CONDITIONS: Record<string, (value: unknown) => Condition> = {
+const CONDITIONS: Record<string, (value: unknown) => Condition | undefined> = {
   query: parseQuery,
   phrase: parsePhrase,
   exact: parseExact,
@@ -224,13 +272,15 @@ const CONDITIONS: Record<string, (value: unknown) => Condition> = {
       'datetime_uploaded',
       value,
       (bound) => (typeof bound === 'string' ? microsecondsOf(bound) : NaN),
+      'Datetime has wrong format. Use one of these formats instead: YYYY-MM-DDThh:mm[:ss[.uuuuuu]][+HH:MM|-HH:MM|Z].',
       (file) => microsecondsOf(file.datetimeUploaded)
     ),
   size: (value) =>
     parseRange(
       'size',
       value,
-      (bound) => (typeof bound === 'number' ? bound : NaN),
+      (bound) => (Number.isInteger(bound) ? Number(bound) : NaN),
+      'A valid integer is required.',
       (file) => file.size
     ),
   is_image: (value) =>
@@ -252,12 +302,13 @@ const orders = (query: unknown): Record<string, Order> => ({
   original_filename: (a, b) => byText(a.name, b.name)
 })
 
-const parseSort = ({ sort = ['-score'], query }: Record<string, unknown>) => {
-  if (!isStrings(sort) || sort.length === 0)
-    return refuse('sort', ['Expected a non-empty list.'])
-  if (sort.length > 4)
-    return refuse('sort', ['Ensure this field has no more than 4 elements.'])
-  const byKey = orders(query)
+const parseSort = (body: Record<string, unknown>) => {
+  const sort = strings(
+    body.sort ?? ['-score'],
+    (errors) => refuse('sort', errors),
+    { min: 1, max: 4 }
+  )
+  const byKey = orders(body.query)
   const keys = sort.map((key, index) => {
     const name = key.replace(/^-/, '')
     const order = Object.hasOwn(byKey, name) ? byKey[name] : undefined
@@ -269,8 +320,12 @@ const parseSort = ({ sort = ['-score'], query }: Record<string, unknown>) => {
       compare: (a: StoredFile, b: StoredFile) => sign * order(a, b)
     }
   })
-  if (new Set(keys.map(({ name }) => name)).size < keys.length)
+  if (new Set(sort).size < sort.length)
     refuse('sort', ['Sort keys must be unique.'])
+  const names = keys.map(({ name }) => name)
+  const twice = names.filter((name, index) => names.indexOf(name) < index)
+  if (twice.length > 0)
+    refuse('sort', [`Cannot use both directions for: ${pythonList(twice)}.`])
   return (a: StoredFile, b: StoredFile) => {
     for (const { compare } of keys) {
       const result = compare(a, b)
@@ -303,7 +358,7 @@ const parsePage = (query: URLSearchParams) => {
 
 const parseConditions = (body: Record<string, unknown>) => {
   const conditions = Object.entries(CONDITIONS).flatMap(([field, parse]) =>
-    body[field] === undefined ? [] : [parse(body[field])]
+    body[field] === undefined ? [] : (parse(body[field]) ?? [])
   )
   if (conditions.length === 0)
     throw new InvalidSearch(
@@ -317,7 +372,7 @@ const parseConditions = (body: Record<string, unknown>) => {
   if (both.length > 0)
     throw new InvalidSearch(
       nonField(
-        `Fields cannot appear in both phrase and exact: [${both.map((field) => `'${field}'`).join(', ')}].`
+        `Fields cannot appear in both phrase and exact: ${pythonList(both)}.`
       )
     )
   return conditions
@@ -336,6 +391,8 @@ const searchFiles = async ({ request, session, publicKey }: RestContext) => {
   const { limit, offset } = parsePage(new URL(request.url).searchParams)
   const body = (await jsonRecord(request)) ?? {}
   const conditions = parseConditions(body)
+  if (body.fuzziness !== undefined && typeof body.fuzziness !== 'boolean')
+    refuse('fuzziness', ['Must be a valid boolean.'])
   const order = parseSort(body)
 
   const matches = indexedFiles(session)
@@ -367,7 +424,7 @@ const searchFiles = async ({ request, session, publicKey }: RestContext) => {
         ? [
             {
               ...restFile(request, current),
-              ...(Object.keys(highlight).length > 0 ? { highlight } : {})
+              highlight
             }
           ]
         : []

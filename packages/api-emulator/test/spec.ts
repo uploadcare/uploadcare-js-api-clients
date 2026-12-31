@@ -41,6 +41,15 @@ delete (
 )?.default_effects?.format
 
 /**
+ * `groupInfo.files` "may contain null values if a file has been removed", its
+ * description says; its schema forgot.
+ */
+const groupFiles: { allOf?: unknown; items?: unknown } =
+  uploadApiSpec.components.schemas.groupInfo.properties.files
+groupFiles.items = { nullable: true, allOf: groupFiles.allOf }
+delete groupFiles.allOf
+
+/**
  * A copy's `size` is declared as the string `"0"`, where the prose (and the
  * number every other file object has) says it "can be `0`". Patched in place,
  * like the one above.

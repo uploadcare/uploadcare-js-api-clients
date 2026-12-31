@@ -108,8 +108,9 @@ it('highlights what a full-text condition matched, and nothing else', async () =
   ).toMatchObject([
     { highlight: { metadata: { camera: '<em>Canon</em> EOS' } } }
   ])
-  expect((await search({ size: { gt: 100 } })).results[0]).not.toHaveProperty(
-    'highlight'
+  expect((await search({ size: { gt: 100 } })).results[0]).toHaveProperty(
+    'highlight',
+    {}
   )
 })
 
@@ -174,7 +175,7 @@ it.each<[object, string, unknown]>([
   [
     { is_image: true, sort: ['size', '-size'] },
     '',
-    { sort: ['Sort keys must be unique.'] }
+    { sort: ["Cannot use both directions for: ['size']."] }
   ],
   [
     { is_image: true },

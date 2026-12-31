@@ -6,14 +6,18 @@ export const normalizeTags = (tags: readonly string[]) => [
   ...new Set(tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))
 ]
 
-/** Why a file can't have these (normalized) tags, if it can't. */
-export const tagsProblem = (tags: readonly string[]) => {
-  if (tags.length > MAX_TAGS)
-    return `Too many tags: ${tags.length} (max ${MAX_TAGS}).`
-  const long = tags.find((tag) => tag.length > 100)
-  if (long !== undefined) return `Tag is too long: ${long} (max 100).`
-  const invalid = tags.find((tag) => !/^[a-z0-9._-]+$/.test(tag))
-  return invalid === undefined
+/** Why a file can't have this many (normalized) tags, if it can't. */
+export const tooManyTags = (tags: readonly string[]) =>
+  tags.length > MAX_TAGS
+    ? `Too many tags: ${tags.length} (max ${MAX_TAGS}).`
+    : undefined
+
+/** Why `tag` is no tag, if it isn't. */
+export const tagProblem = (tag: string) => {
+  const trimmed = tag.trim()
+  if (trimmed.length > 100)
+    return `Tag too long: ${trimmed.length} chars (max 100).`
+  return /^[\w.-]*$/.test(trimmed)
     ? undefined
-    : `Tag contains invalid characters: ${invalid}.`
+    : 'Tag contains invalid characters. Allowed: Latin letters, digits, hyphen, underscore, dot.'
 }
