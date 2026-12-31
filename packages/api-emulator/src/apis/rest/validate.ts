@@ -13,10 +13,10 @@ export const typeName = (value: unknown) => {
 }
 
 /** `problemOf` every item, by index; `undefined` if none has one. */
-export const itemProblems = (
-  items: readonly string[],
-  problemOf: (item: string) => string | undefined
-): FieldErrors | undefined => {
+export const itemProblems = <T>(
+  items: readonly T[],
+  problemOf: (item: T) => string | undefined
+): { [index: string]: FieldErrors } | undefined => {
   const problems = items.flatMap((item, index): [number, string[]][] => {
     const problem = problemOf(item)
     return problem === undefined ? [] : [[index, [problem]]]
@@ -33,20 +33,9 @@ export const listProblem = (value: unknown): FieldErrors => {
   if (value === null) return ['This field may not be null.']
   if (!Array.isArray(value))
     return [`Expected a list of items but got type "${typeName(value)}".`]
-  return Object.fromEntries(
-    value.flatMap((item, index) =>
-      typeof item === 'string'
-        ? []
-        : [
-            [
-              index,
-              [
-                item === null
-                  ? 'This field may not be null.'
-                  : 'Not a valid string.'
-              ]
-            ]
-          ]
-    )
-  )
+  const problems = itemProblems(value, (item) => {
+    if (typeof item === 'string') return undefined
+    return item === null ? 'This field may not be null.' : 'Not a valid string.'
+  })
+  return problems ?? []
 }
