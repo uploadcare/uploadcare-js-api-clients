@@ -8,7 +8,8 @@ export type ContentVideoInfo = {
   duration: number | null
   format: string
   bitrate: number | null
-  audio: AudioInfo[]
+  /** `channels` is a number here, and a text in `videoInfo`. */
+  audio: (Omit<AudioInfo, 'channels'> & { channels: number | null })[]
   video: {
     height: number
     width: number

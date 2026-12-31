@@ -2,7 +2,7 @@ export type AudioInfo = {
   bitrate: number | null
   codec: string | null
   sampleRate: number | null
-  channels: number | null
+  channels: string | null
 }
 
 /** The older format of the Upload API's `videoInfo`, with a single stream each. */

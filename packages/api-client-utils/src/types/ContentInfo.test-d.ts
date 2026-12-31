@@ -13,6 +13,9 @@ describe('ContentInfo', () => {
     >()
     expectTypeOf<ContentVideoInfo['duration']>().toEqualTypeOf<number | null>()
     expectTypeOf<ContentVideoInfo['video']>().not.toHaveProperty('width')
+    expectTypeOf<NonNullable<VideoInfo['audio']>['channels']>().toEqualTypeOf<
+      string | null
+    >()
     expectTypeOf<VideoInfo['video']['width']>().toEqualTypeOf<number>()
   })
 })
